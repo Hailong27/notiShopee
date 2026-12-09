@@ -1,0 +1,236 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import type { OrderMonitorService } from '../services/order-monitor.service.js';
+import type { QueueService } from '../services/queue.service.js';
+import type { ShopeeService } from '../services/shopee.service.js';
+import type { StorageService } from '../services/storage.service.js';
+import {
+  decodeZaloCredentials,
+  ZaloPermanentError,
+  ZaloSessionError,
+  type ZaloService,
+} from '../services/zalo.service.js';
+import { formatVietnamTime } from '../utils/format-order.js';
+
+export interface AdminRouteOptions {
+  adminSecret?: string;
+  storage: StorageService;
+  zalo: ZaloService;
+  shopee: ShopeeService;
+  queue: QueueService;
+  orderMonitor: OrderMonitorService;
+  nodeEnv: 'development' | 'production' | 'test';
+  defaultZaloGroupConfigured: boolean;
+  notifyStatuses: string[];
+  skipSignatureVerify: boolean;
+}
+
+const zaloTestBodySchema = z
+  .object({
+    message: z.string().trim().min(1).optional(),
+    groupId: z.string().trim().min(1).optional(),
+  })
+  .optional();
+
+const zaloCredentialsBodySchema = z.object({
+  credentialsB64: z.string().trim().min(1, 'credentialsB64 is required'),
+});
+
+const shopeeTokensBodySchema = z.object({
+  accessToken: z.string().trim().min(1, 'accessToken is required'),
+  refreshToken: z.string().trim().min(1, 'refreshToken is required'),
+  expireInSeconds: z.coerce.number().int().positive().default(14_400),
+});
+
+const runDigestBodySchema = z
+  .object({
+    useMock: z.boolean().optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .optional();
+
+function verifyAdminSecret(provided: string, expected: string): boolean {
+  const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
+  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
+
+export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
+  app,
+  options,
+) => {
+  const {
+    adminSecret,
+    storage,
+    zalo,
+    shopee,
+    queue,
+    orderMonitor,
+    nodeEnv,
+    defaultZaloGroupConfigured,
+    notifyStatuses,
+    skipSignatureVerify,
+  } = options;
+
+  app.addHook('onRequest', async (request, reply) => {
+    if (!adminSecret) {
+      request.log.warn(
+        'Admin endpoint called while ADMIN_SECRET is not configured',
+      );
+      return reply.code(503).send({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message: 'Admin API is disabled because ADMIN_SECRET is not configured',
+      });
+    }
+
+    const headerValue = request.headers['x-admin-secret'];
+    const providedSecret =
+      typeof headerValue === 'string' ? headerValue.trim() : '';
+
+    if (!providedSecret || !verifyAdminSecret(providedSecret, adminSecret)) {
+      request.log.warn(
+        { url: request.url, hasHeader: Boolean(providedSecret) },
+        'Rejected unauthorized admin API request',
+      );
+      return reply.code(401).send({
+        statusCode: 401,
+        error: 'Unauthorized',
+        message: 'Invalid or missing x-admin-secret header',
+      });
+    }
+  });
+
+  app.post('/admin/zalo/test', async (request, reply) => {
+    const parsed = zaloTestBodySchema.parse(request.body);
+    const testMessage =
+      parsed?.message ??
+      `✅ [NotiShopee] Tin nhắn kiểm tra kết nối Zalo (${formatVietnamTime()})`;
+
+    try {
+      const result = await zalo.sendGroupMessage(testMessage, parsed?.groupId);
+      return reply.code(200).send({
+        status: 'ok',
+        message: 'Test message sent to Zalo group',
+        msgId: result.message?.msgId ?? null,
+      });
+    } catch (err) {
+      if (err instanceof ZaloSessionError) {
+        return reply.code(503).send({
+          statusCode: 503,
+          error: 'Service Unavailable',
+          message: err.message,
+          zaloConnected: zalo.isConnected(),
+        });
+      }
+
+      if (err instanceof ZaloPermanentError) {
+        return reply.code(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: err.message,
+        });
+      }
+
+      request.log.error({ err }, 'Admin Zalo test send failed');
+      return reply.code(502).send({
+        statusCode: 502,
+        error: 'Bad Gateway',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to send Zalo test message',
+      });
+    }
+  });
+
+  app.post('/admin/zalo/credentials', async (request, reply) => {
+    const { credentialsB64 } = zaloCredentialsBodySchema.parse(request.body);
+
+    try {
+      decodeZaloCredentials(credentialsB64);
+    } catch (err) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message:
+          err instanceof Error ? err.message : 'Invalid credentialsB64 payload',
+      });
+    }
+
+    const connected = await zalo.reloadCredentials(credentialsB64);
+    if (!connected) {
+      return reply.code(502).send({
+        statusCode: 502,
+        error: 'Bad Gateway',
+        message: 'Failed to log in to Zalo with provided credentials',
+        zaloConnected: false,
+      });
+    }
+
+    return reply.code(200).send({
+      status: 'ok',
+      message: 'Zalo credentials reloaded and persisted successfully',
+      zaloConnected: true,
+    });
+  });
+
+  app.post('/admin/shopee/tokens', async (request, reply) => {
+    const body = shopeeTokensBodySchema.parse(request.body);
+    const shopeeTokens = await shopee.saveTokens({
+      accessToken: body.accessToken,
+      refreshToken: body.refreshToken,
+      expireInSeconds: body.expireInSeconds,
+    });
+
+    return reply.code(200).send({
+      status: 'ok',
+      message: 'Shopee OAuth tokens saved successfully',
+      shopeeTokens,
+    });
+  });
+
+  app.post('/admin/orders/run-digest', async (request, reply) => {
+    const parsed = runDigestBodySchema.parse(request.body);
+    const allowNonProdFlags = nodeEnv !== 'production';
+
+    const result = await orderMonitor.runDigest({
+      useMock: allowNonProdFlags && Boolean(parsed?.useMock),
+      dryRun: allowNonProdFlags && Boolean(parsed?.dryRun),
+    });
+
+    return reply.code(200).send({
+      status: 'ok',
+      digest: result,
+    });
+  });
+
+  app.get('/admin/status', async (_request, reply) => {
+    const [shopeeTokens, monitor] = await Promise.all([
+      shopee.getTokenStatus(),
+      orderMonitor.getStatusSummary(),
+    ]);
+
+    return reply.code(200).send({
+      status: 'ok',
+      uptime: Number(process.uptime().toFixed(2)),
+      nodeEnv,
+      storageMode: storage.mode,
+      zalo: {
+        connected: zalo.isConnected(),
+        defaultGroupConfigured: defaultZaloGroupConfigured,
+      },
+      queue: {
+        length: queue.getLength(),
+      },
+      shopee: {
+        tokens: shopeeTokens,
+        notifyStatuses,
+        skipSignatureVerify,
+      },
+      monitor,
+      timestamp: new Date().toISOString(),
+    });
+  });
+};

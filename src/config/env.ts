@@ -1,0 +1,200 @@
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+
+loadDotenv({ quiet: true });
+
+const emptyToUndefined = (value: unknown): unknown => {
+  if (typeof value === 'string' && value.trim() === '') {
+    return undefined;
+  }
+  return value;
+};
+
+const optionalString = () =>
+  z.preprocess(emptyToUndefined, z.string().trim().min(1).optional());
+
+const optionalUrl = () =>
+  z.preprocess(emptyToUndefined, z.url().optional());
+
+const nonNegativeIntWithDefault = (defaultValue: number) =>
+  z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(0).default(defaultValue),
+  );
+
+const booleanWithDefault = (defaultValue: boolean) =>
+  z.preprocess((value) => {
+    if (typeof value === 'boolean') {
+      return value;
+    }
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === '') {
+        return undefined;
+      }
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') {
+        return true;
+      }
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') {
+        return false;
+      }
+    }
+    return value;
+  }, z.boolean().default(defaultValue));
+
+const csvUppercaseListWithDefault = (defaultCsv: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .default(defaultCsv)
+      .transform((raw) =>
+        raw
+          .split(',')
+          .map((item) => item.trim().toUpperCase())
+          .filter((item) => item.length > 0),
+      )
+      .refine((list) => list.length > 0, {
+        message: 'Must contain at least one status',
+      }),
+  );
+
+const csvVnHoursWithDefault = (defaultCsv: string) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .default(defaultCsv)
+      .transform((raw) => {
+        const hours = raw
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0)
+          .map((item) => Number(item));
+        return Array.from(new Set(hours)).sort((a, b) => a - b);
+      })
+      .refine(
+        (hours) =>
+          hours.length > 0 &&
+          hours.every((h) => Number.isInteger(h) && h >= 0 && h <= 23),
+        {
+          message:
+            'Must be a comma-separated list of valid hours between 0 and 23 (e.g. "9,17")',
+        },
+      ),
+  );
+
+const envSchema = z
+  .object({
+    // Server
+    NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+    PORT: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().min(1).max(65535).default(3000),
+    ),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+
+    // Upstash Redis (falls back to in-memory storage when omitted)
+    UPSTASH_REDIS_REST_URL: optionalUrl(),
+    UPSTASH_REDIS_REST_TOKEN: optionalString(),
+
+    // Shopee Open Platform v2 (Phase 3)
+    SHOPEE_PARTNER_ID: optionalString(),
+    SHOPEE_PARTNER_KEY: optionalString(),
+    SHOPEE_SHOP_ID: optionalString(),
+    SHOPEE_ACCESS_TOKEN: optionalString(),
+    SHOPEE_REFRESH_TOKEN: optionalString(),
+    SHOPEE_API_BASE_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .url()
+        .default('https://partner.shopeemobile.com')
+        .transform((url) => url.replace(/\/+$/, '')),
+    ),
+    SHOPEE_WEBHOOK_URL: optionalUrl(),
+    SHOPEE_NOTIFY_STATUSES: csvUppercaseListWithDefault(
+      'READY_TO_SHIP,PROCESSED',
+    ),
+    SHOPEE_ENABLE_WAYBILL_PDF: booleanWithDefault(true),
+    SHOPEE_SHIPPING_DOC_TYPE: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum(['THERMAL_AIR_WAYBILL', 'NORMAL_AIR_WAYBILL', 'AUTO'])
+        .default('THERMAL_AIR_WAYBILL'),
+    ),
+    SHOPEE_ORDER_LINK_TEMPLATE: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .min(1)
+        .default(
+          'https://banhang.shopee.vn/portal/sale/order?search_type=order_sn&keyword={order_sn}',
+        ),
+    ),
+    SHOPEE_DELIVERED_STATUS: z.preprocess(
+      emptyToUndefined,
+      z
+        .enum(['TO_CONFIRM_RECEIVE', 'COMPLETED', 'OFF'])
+        .default('TO_CONFIRM_RECEIVE'),
+    ),
+    SHOPEE_DIGEST_HOURS_VN: csvVnHoursWithDefault('9,17'),
+    SHOPEE_STUCK_PROCESSED_HOURS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().positive().default(24),
+    ),
+    SHOPEE_STUCK_COOLDOWN_HOURS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().positive().default(6),
+    ),
+    SHOPEE_STUCK_MAX_REMINDERS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().min(1).max(20).default(3),
+    ),
+    SHOPEE_SKIP_SIGNATURE_VERIFY: booleanWithDefault(false),
+    SHOPEE_MOCK_MODE: booleanWithDefault(false),
+
+    // Zalo integration (Phase 2)
+    ZALO_CREDENTIALS_B64: optionalString(),
+    ZALO_GROUP_ID: optionalString(),
+    ZALO_MIN_DELAY_MS: nonNegativeIntWithDefault(4000),
+    ZALO_MAX_DELAY_MS: nonNegativeIntWithDefault(6000),
+
+    // Fallback alert webhook (Telegram / Discord / Slack) when Zalo session drops
+    FALLBACK_WEBHOOK_URL: optionalUrl(),
+
+    // Admin API protection (Phase 4)
+    ADMIN_SECRET: optionalString(),
+
+    // Pancake POS Webhook integration (for Normal Shopee Shops via Pancake POS)
+    PANCAKE_WEBHOOK_SECRET: optionalString(),
+    PANCAKE_SHOPEE_ONLY: booleanWithDefault(false),
+  })
+  .refine((data) => data.ZALO_MAX_DELAY_MS >= data.ZALO_MIN_DELAY_MS, {
+    message:
+      'ZALO_MAX_DELAY_MS must be greater than or equal to ZALO_MIN_DELAY_MS',
+    path: ['ZALO_MAX_DELAY_MS'],
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+export function parseEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const result = envSchema.safeParse(source);
+
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => {
+        const path = issue.path.length > 0 ? issue.path.join('.') : 'env';
+        return `  - ${path}: ${issue.message}`;
+      })
+      .join('\n');
+
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+
+  return result.data;
+}
+
+export const env: Env = parseEnv();

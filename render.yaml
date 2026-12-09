@@ -1,0 +1,86 @@
+services:
+  - type: web
+    name: noti-shopee
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeploy: true
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      # Server Configuration
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: LOG_LEVEL
+        value: info
+
+      # Upstash Redis (Singapore region recommended)
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+
+      # Shopee Open Platform v2
+      - key: SHOPEE_PARTNER_ID
+        sync: false
+      - key: SHOPEE_PARTNER_KEY
+        sync: false
+      - key: SHOPEE_SHOP_ID
+        sync: false
+      - key: SHOPEE_ACCESS_TOKEN
+        sync: false
+      - key: SHOPEE_REFRESH_TOKEN
+        sync: false
+      - key: SHOPEE_API_BASE_URL
+        value: https://partner.shopeemobile.com
+      - key: SHOPEE_WEBHOOK_URL
+        sync: false
+      - key: SHOPEE_NOTIFY_STATUSES
+        value: READY_TO_SHIP,PROCESSED
+      - key: SHOPEE_ENABLE_WAYBILL_PDF
+        value: "true"
+      - key: SHOPEE_SHIPPING_DOC_TYPE
+        value: THERMAL_AIR_WAYBILL
+      - key: SHOPEE_ORDER_LINK_TEMPLATE
+        value: https://banhang.shopee.vn/portal/sale/order?search_type=order_sn&keyword={order_sn}
+      - key: SHOPEE_DELIVERED_STATUS
+        value: TO_CONFIRM_RECEIVE
+      - key: SHOPEE_DIGEST_HOURS_VN
+        value: "9,17"
+      - key: SHOPEE_STUCK_PROCESSED_HOURS
+        value: "24"
+      - key: SHOPEE_STUCK_COOLDOWN_HOURS
+        value: "6"
+      - key: SHOPEE_STUCK_MAX_REMINDERS
+        value: "3"
+      - key: SHOPEE_SKIP_SIGNATURE_VERIFY
+        value: "false"
+      - key: SHOPEE_MOCK_MODE
+        value: "false"
+
+      # Zalo Personal Account (zca-js) & Anti-Spam Queue
+      - key: ZALO_CREDENTIALS_B64
+        sync: false
+      - key: ZALO_GROUP_ID
+        sync: false
+      - key: ZALO_MIN_DELAY_MS
+        value: "4000"
+      - key: ZALO_MAX_DELAY_MS
+        value: "6000"
+
+      # Fallback Alert Webhook (Discord / Slack / Telegram)
+      - key: FALLBACK_WEBHOOK_URL
+        sync: false
+
+      # Admin API Protection
+      - key: ADMIN_SECRET
+        sync: false
+
+      # Pancake POS Webhook (pos.pages.fm -> /webhooks/pancake)
+      - key: PANCAKE_WEBHOOK_SECRET
+        sync: false
+      - key: PANCAKE_SHOPEE_ONLY
+        value: "false"

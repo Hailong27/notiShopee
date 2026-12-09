@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { FastifyBaseLogger } from 'fastify';
+import { OrderMonitorService } from '../src/services/order-monitor.service.js';
+import { QueueService } from '../src/services/queue.service.js';
+import type {
+  ShopeeOrderDetail,
+  ShopeeService,
+} from '../src/services/shopee.service.js';
+import { StorageService } from '../src/services/storage.service.js';
+
+const silentLogger = {
+  info() {},
+  warn() {},
+  error() {},
+  debug() {},
+  fatal() {},
+  trace() {},
+  silent() {},
+  level: 'silent',
+  child() {
+    return silentLogger;
+  },
+} as unknown as FastifyBaseLogger;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+async function waitForQueueIdle(
+  queue: QueueService,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (queue.getLength() === 0) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  throw new Error('Queue did not drain in time');
+}
+
+function makeOrder(
+  orderSn: string,
+  status: string,
+  amount: number,
+  carrier = 'SPX Express',
+): ShopeeOrderDetail {
+  return {
+    order_sn: orderSn,
+    order_status: status,
+    total_amount: amount,
+    shipping_carrier: carrier,
+    item_list: [
+      {
+        item_id: 1,
+        item_name: 'Áo thun cotton',
+        model_quantity_purchased: 2,
+      },
+    ],
+  };
+}
+
+describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
+  it('stays completely silent when there are 0 delivered orders and 0 stuck PROCESSED orders', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const queue = new QueueService({
+      zaloService: {
+        sendGroupMessage: async (msg) => {
+          sent.push(msg);
+          return { message: { msgId: 1 }, attachment: [] };
+        },
+      },
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    const mockShopee = {
+      getOrderDetailsBatch: async () => new Map(),
+    } as unknown as ShopeeService;
+
+    const monitor = new OrderMonitorService({
+      storage,
+      shopee: mockShopee,
+      queue,
+      logger: silentLogger,
+      enableScheduler: false,
+    });
+
+    try {
+      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0);
+      // Track a recent PROCESSED order (only 5 hours old -> NOT stuck yet)
+      await monitor.trackProcessedOrder({
+        orderSn: '261208FRESH01',
+        processedAtMs: nowMs - 5 * HOUR_MS,
+        orderDetail: makeOrder('261208FRESH01', 'PROCESSED', 150000),
+      });
+
+      const res = await monitor.runDigest({ nowMs });
+      assert.equal(res.status, 'empty');
+      assert.equal(sent.length, 0);
+    } finally {
+      monitor.close();
+      queue.stop();
+      storage.close();
+    }
+  });
+
+  it('combines multiple delivered orders and multiple stuck PROCESSED orders (>24h) into ONE single Zalo message', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const queue = new QueueService({
+      zaloService: {
+        sendGroupMessage: async (msg) => {
+          sent.push(msg);
+          return { message: { msgId: sent.length }, attachment: [] };
+        },
+      },
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    const liveOrders = new Map<string, ShopeeOrderDetail>([
+      ['261207STUCK01', makeOrder('261207STUCK01', 'PROCESSED', 250000, 'SPX Express')],
+      ['261207STUCK02', makeOrder('261207STUCK02', 'PROCESSED', 400000, 'GHN')],
+    ]);
+
+    const mockShopee = {
+      getOrderDetailsBatch: async () => liveOrders,
+    } as unknown as ShopeeService;
+
+    const monitor = new OrderMonitorService({
+      storage,
+      shopee: mockShopee,
+      queue,
+      logger: silentLogger,
+      enableScheduler: false,
+    });
+
+    try {
+      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0); // 17:00 VN
+
+      // Record 2 delivered orders + 1 duplicate delivered event (must deduplicate!)
+      await monitor.recordDeliveredOrder({
+        orderSn: '261206DELIV01',
+        deliveredAtMs: nowMs - HOUR_MS,
+        orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
+      });
+      await monitor.recordDeliveredOrder({
+        orderSn: '261206DELIV01',
+        deliveredAtMs: nowMs - HOUR_MS,
+        orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
+      });
+      await monitor.recordDeliveredOrder({
+        orderSn: '261206DELIV02',
+        deliveredAtMs: nowMs - 30 * 60_000,
+        orderDetail: makeOrder('261206DELIV02', 'TO_CONFIRM_RECEIVE', 350000, 'GHN'),
+      });
+
+      // Track 2 stuck PROCESSED orders (> 24h)
+      await monitor.trackProcessedOrder({
+        orderSn: '261207STUCK01',
+        processedAtMs: nowMs - 26 * HOUR_MS,
+        trackingNumber: 'SPXVN111',
+      });
+      await monitor.trackProcessedOrder({
+        orderSn: '261207STUCK02',
+        processedAtMs: nowMs - 38 * HOUR_MS,
+        trackingNumber: 'GHNVN222',
+      });
+
+      const res = await monitor.runDigest({ nowMs });
+      assert.equal(res.status, 'enqueued');
+      assert.equal(res.deliveredCount, 2);
+      assert.equal(res.stuckCount, 2);
+
+      await waitForQueueIdle(queue);
+
+      // Must emit strictly ONE combined Zalo message
+      assert.equal(sent.length, 1);
+      const msg = sent[0] ?? '';
+      assert.ok(msg.includes('📊 BÁO CÁO ĐƠN HÀNG ĐỊNH KỲ'));
+      assert.ok(msg.includes('✅ ĐƠN ĐÃ GIAO TỚI KHÁCH: 2 đơn (550.000đ)'));
+      assert.ok(msg.includes('261206DELIV01'));
+      assert.ok(msg.includes('261206DELIV02'));
+      assert.ok(msg.includes('⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > 24H: 2 đơn'));
+      assert.ok(msg.includes('261207STUCK02 — Chờ 38h ⚠️ (Nhắc lần 1)'));
+      assert.ok(msg.includes('261207STUCK01 — Chờ 26h (Nhắc lần 1)'));
+
+      // Delivered batch must now be cleared
+      const summary = await monitor.getStatusSummary();
+      assert.equal(summary.pendingDeliveredCount, 0);
+    } finally {
+      monitor.close();
+      queue.stop();
+      storage.close();
+    }
+  });
+
+  it('auto-removes orders that already transitioned to SHIPPED (via webhook or live Shopee API check)', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const queue = new QueueService({
+      zaloService: {
+        sendGroupMessage: async (msg) => {
+          sent.push(msg);
+          return { message: { msgId: 1 }, attachment: [] };
+        },
+      },
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    // Live Shopee API says SILENT_SHIPPED02 has already moved to SHIPPED!
+    const mockShopee = {
+      getOrderDetailsBatch: async () =>
+        new Map<string, ShopeeOrderDetail>([
+          [
+            '261207SILENT_SHIPPED02',
+            makeOrder('261207SILENT_SHIPPED02', 'SHIPPED', 300000),
+          ],
+        ]),
+    } as unknown as ShopeeService;
+
+    const monitor = new OrderMonitorService({
+      storage,
+      shopee: mockShopee,
+      queue,
+      logger: silentLogger,
+      enableScheduler: false,
+    });
+
+    try {
+      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0);
+
+      await monitor.trackProcessedOrder({
+        orderSn: '261207WEBHOOK_SHIPPED01',
+        processedAtMs: nowMs - 30 * HOUR_MS,
+      });
+      await monitor.trackProcessedOrder({
+        orderSn: '261207SILENT_SHIPPED02',
+        processedAtMs: nowMs - 30 * HOUR_MS,
+      });
+
+      // Order 1 receives SHIPPED webhook -> untracked immediately
+      await monitor.untrackProcessedOrder('261207WEBHOOK_SHIPPED01');
+
+      // Order 2 missed webhook, but live Shopee API check catches that it is SHIPPED
+      const res = await monitor.runDigest({ nowMs });
+      assert.equal(res.status, 'empty');
+      assert.equal(res.removedNonStuckCount, 1);
+      assert.equal(sent.length, 0);
+
+      const summary = await monitor.getStatusSummary();
+      assert.equal(summary.watchingProcessedCount, 0);
+    } finally {
+      monitor.close();
+      queue.stop();
+      storage.close();
+    }
+  });
+
+  it('enforces 6h cooldown (9h -> 17h slot) and retires stuck order after maxReminders=3, plus prevents duplicate slot firing', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const queue = new QueueService({
+      zaloService: {
+        sendGroupMessage: async (msg) => {
+          sent.push(msg);
+          return { message: { msgId: sent.length }, attachment: [] };
+        },
+      },
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    const mockShopee = {
+      getOrderDetailsBatch: async () =>
+        new Map<string, ShopeeOrderDetail>([
+          ['261206STUCK99', makeOrder('261206STUCK99', 'PROCESSED', 199000)],
+        ]),
+    } as unknown as ShopeeService;
+
+    const monitor = new OrderMonitorService({
+      storage,
+      shopee: mockShopee,
+      queue,
+      logger: silentLogger,
+      digestHoursVn: [9, 17],
+      stuckThresholdHours: 24,
+      stuckCooldownHours: 6,
+      stuckMaxReminders: 3,
+      enableScheduler: false,
+    });
+
+    try {
+      // 09:05 VN on 2026-12-08 = 02:05 UTC
+      const slot9Am = Date.UTC(2026, 11, 8, 2, 5, 0);
+
+      await monitor.trackProcessedOrder({
+        orderSn: '261206STUCK99',
+        processedAtMs: slot9Am - 25 * HOUR_MS,
+      });
+
+      // 1st scheduled run at 09:05 VN -> Remind #1
+      const r1 = await monitor.checkScheduledSlot(slot9Am);
+      assert.equal(r1?.status, 'enqueued');
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 1);
+      assert.ok(sent[0]?.includes('(Nhắc lần 1)'));
+
+      // Duplicate check in the same 09:xx VN hour (09:30 VN) -> must NOT fire again!
+      const sameSlot = await monitor.checkScheduledSlot(slot9Am + 25 * 60_000);
+      assert.equal(sameSlot, null);
+
+      // Manual run only 3 hours later (< 6h cooldown) -> skipped!
+      const tooSoon = await monitor.runDigest({ nowMs: slot9Am + 3 * HOUR_MS });
+      assert.equal(tooSoon.status, 'empty');
+      assert.equal(sent.length, 1);
+
+      // 2nd scheduled run at 17:05 VN (8 hours later >= 6h cooldown) -> Remind #2
+      const slot5Pm = slot9Am + 8 * HOUR_MS;
+      const r2 = await monitor.checkScheduledSlot(slot5Pm);
+      assert.equal(r2?.status, 'enqueued');
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 2);
+      assert.ok(sent[1]?.includes('(Nhắc lần 2)'));
+
+      // 3rd scheduled run next morning 09:05 VN (+16 hours) -> Remind #3 (final!)
+      const nextDay9Am = slot5Pm + 16 * HOUR_MS;
+      const r3 = await monitor.checkScheduledSlot(nextDay9Am);
+      assert.equal(r3?.status, 'enqueued');
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 3);
+      assert.ok(sent[2]?.includes('(Nhắc lần 3)'));
+
+      // Next 17:05 VN -> retired after 3 reminders, 0 further messages!
+      const afterMax = await monitor.checkScheduledSlot(nextDay9Am + 8 * HOUR_MS);
+      assert.equal(afterMax?.status, 'empty');
+      assert.equal(sent.length, 3);
+      assert.equal((await monitor.getStatusSummary()).watchingProcessedCount, 0);
+    } finally {
+      monitor.close();
+      queue.stop();
+      storage.close();
+    }
+  });
+});

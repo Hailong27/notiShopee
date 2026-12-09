@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build & Test output
+dist/
+coverage/
+
+# Environment variables (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Logs & temp files
+logs/
+*.log
+npm-debug.log*
+*.tmp
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Runtime / Local secrets, cookies & QR files
+*.session
+zalo-session*.json
+cookies*.json
+credentials*.json
+qr.png
+zalo-qr*.png
