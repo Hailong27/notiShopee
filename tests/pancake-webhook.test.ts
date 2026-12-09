@@ -212,6 +212,7 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
 
   it('filters out non-Shopee orders when PANCAKE_SHOPEE_ONLY=true', async () => {
     const app = buildApp({
+      pancakeWebhookSecret: '',
       pancakeShopeeOnly: true,
       logger: false,
     });
