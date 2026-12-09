@@ -53,11 +53,18 @@ function parseTimestampMs(value: unknown): number | undefined {
     return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (typeof value === 'string' && value.trim() !== '') {
-    const asNum = Number(value);
+    const trimmed = value.trim();
+    const asNum = Number(trimmed);
     if (Number.isFinite(asNum) && asNum > 0) {
       return asNum < 1_000_000_000_000 ? asNum * 1000 : asNum;
     }
-    const parsed = Date.parse(value);
+    // Pancake POS returns UTC ISO strings without trailing 'Z' (e.g. "2026-12-07T03:13:42.000000")
+    const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+    const isoCandidate =
+      !hasTimezone && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(trimmed)
+        ? `${trimmed}Z`
+        : trimmed;
+    const parsed = Date.parse(isoCandidate);
     if (Number.isFinite(parsed)) {
       return parsed;
     }
@@ -74,6 +81,10 @@ function detectShopeeOrder(order: UnknownRecord): boolean {
   const sourceName =
     asNonEmptyString(order.order_sources_name)?.toLowerCase() ?? '';
   if (sourceName.includes('shopee')) {
+    return true;
+  }
+
+  if (asNonEmptyString(order.marketplace_id) === '-3') {
     return true;
   }
 
@@ -276,14 +287,14 @@ export function parsePancakeWebhookOrder(
   const address =
     asRecord(order.shipping_address) ?? asRecord(order.shop_customer_address);
 
+  // Note: `marketplace_id` on Pancake POS is the channel ID (e.g. "-3" for Shopee), NOT the order code!
   const orderSn =
     asNonEmptyString(order.marketplace_order_id) ??
     asNonEmptyString(order.shopee_order_sn) ??
-    asNonEmptyString(order.marketplace_id) ??
     asNonEmptyString(order.ecommerce_id) ??
     asNonEmptyString(order.partner_order_id) ??
-    asNonEmptyString(order.display_id) ??
     asNonEmptyString(order.id) ??
+    asNonEmptyString(order.display_id) ??
     asNonEmptyString(order.system_id);
 
   if (!orderSn) {
