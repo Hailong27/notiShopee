@@ -17,7 +17,7 @@ export const DIGEST_SLOT_KEY_PREFIX = 'shopee:digest:slot:';
 export const DELIVERED_RECORDED_PREFIX = 'shopee:delivered:recorded:';
 
 const WATCHLIST_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
-const DELIVERED_BATCH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const DELIVERED_BATCH_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days (entries pruned by rolling deliveredWindowDays)
 const DELIVERED_RECORDED_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
 const DIGEST_SLOT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
 const DIGEST_RUN_LOCK_TTL_SECONDS = 120; // 120 seconds
@@ -52,6 +52,7 @@ export interface OrderMonitorStatus {
   watchingProcessedCount: number;
   pendingDeliveredCount: number;
   deliveredStatusTrigger: DeliveredTriggerStatus;
+  deliveredWindowDays: number;
   digestHoursVn: number[];
   stuckThresholdHours: number;
   stuckCooldownHours: number;
@@ -73,6 +74,7 @@ export interface OrderMonitorServiceOptions {
   queue: QueueService;
   logger: FastifyBaseLogger;
   deliveredStatusTrigger?: DeliveredTriggerStatus;
+  deliveredWindowDays?: number;
   digestHoursVn?: number[];
   stuckThresholdHours?: number;
   stuckCooldownHours?: number;
@@ -87,11 +89,13 @@ export class OrderMonitorService {
   private readonly queue: QueueService;
   private readonly logger: FastifyBaseLogger;
   public readonly deliveredStatusTrigger: DeliveredTriggerStatus;
+  public readonly deliveredWindowDays: number;
   public readonly digestHoursVn: number[];
   public readonly stuckThresholdHours: number;
   public readonly stuckCooldownHours: number;
   public readonly stuckMaxReminders: number;
 
+  private readonly deliveredWindowMs: number;
   private readonly stuckThresholdMs: number;
   private readonly stuckCooldownMs: number;
   private schedulerTimer: NodeJS.Timeout | null = null;
@@ -103,11 +107,13 @@ export class OrderMonitorService {
     this.logger = options.logger;
     this.deliveredStatusTrigger =
       options.deliveredStatusTrigger ?? 'TO_CONFIRM_RECEIVE';
-    this.digestHoursVn = options.digestHoursVn ?? [9, 17];
+    this.deliveredWindowDays = options.deliveredWindowDays ?? 7;
+    this.digestHoursVn = options.digestHoursVn ?? [9, 15];
     this.stuckThresholdHours = options.stuckThresholdHours ?? 24;
-    this.stuckCooldownHours = options.stuckCooldownHours ?? 6;
+    this.stuckCooldownHours = options.stuckCooldownHours ?? 5;
     this.stuckMaxReminders = options.stuckMaxReminders ?? 3;
 
+    this.deliveredWindowMs = this.deliveredWindowDays * 24 * 60 * 60 * 1000;
     this.stuckThresholdMs = this.stuckThresholdHours * 60 * 60 * 1000;
     this.stuckCooldownMs = this.stuckCooldownHours * 60 * 60 * 1000;
 
@@ -246,10 +252,14 @@ export class OrderMonitorService {
     const currentBatch =
       (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
       [];
+    const nowMs = Date.now();
+    const recentBatch = currentBatch.filter(
+      (item) => nowMs - item.deliveredAt <= this.deliveredWindowMs,
+    );
 
     const entry: DeliveredDigestEntry = {
       orderSn,
-      deliveredAt: params.deliveredAtMs ?? Date.now(),
+      deliveredAt: params.deliveredAtMs ?? nowMs,
       totalAmount:
         typeof params.orderDetail?.total_amount === 'number'
           ? params.orderDetail.total_amount
@@ -261,31 +271,35 @@ export class OrderMonitorService {
       itemSummary: summarizeOrderItems(params.orderDetail) || undefined,
     };
 
-    currentBatch.push(entry);
+    recentBatch.push(entry);
     await this.storage.set(
       DELIVERED_BATCH_KEY,
-      currentBatch,
+      recentBatch,
       DELIVERED_BATCH_TTL_SECONDS,
     );
 
     this.logger.info(
-      { orderSn, pendingDeliveredCount: currentBatch.length },
-      'Queued delivered Shopee order for next scheduled digest report',
+      { orderSn, deliveredInWindowCount: recentBatch.length },
+      'Recorded delivered Shopee order in rolling 7-day digest window',
     );
     return true;
   }
 
-  public async getStatusSummary(): Promise<OrderMonitorStatus> {
+  public async getStatusSummary(nowMs = Date.now()): Promise<OrderMonitorStatus> {
     const watchlist =
       (await this.storage.get<ProcessedWatchMap>(PROCESSED_WATCHLIST_KEY)) ?? {};
     const deliveredBatch =
       (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
       [];
+    const recentDeliveredCount = deliveredBatch.filter(
+      (item) => nowMs - item.deliveredAt <= this.deliveredWindowMs,
+    ).length;
 
     return {
       watchingProcessedCount: Object.keys(watchlist).length,
-      pendingDeliveredCount: deliveredBatch.length,
+      pendingDeliveredCount: recentDeliveredCount,
       deliveredStatusTrigger: this.deliveredStatusTrigger,
+      deliveredWindowDays: this.deliveredWindowDays,
       digestHoursVn: this.digestHoursVn,
       stuckThresholdHours: this.stuckThresholdHours,
       stuckCooldownHours: this.stuckCooldownHours,
@@ -324,12 +338,14 @@ export class OrderMonitorService {
 
   public async runDigest(options?: {
     slotId?: string;
+    force?: boolean;
     useMock?: boolean;
     dryRun?: boolean;
     nowMs?: number;
   }): Promise<RunDigestResult> {
     const nowMs = options?.nowMs ?? Date.now();
     const slotId = options?.slotId;
+    const force = Boolean(options?.force);
 
     const lockAcquired = await this.storage.setIfNotExists(
       DIGEST_RUN_LOCK_KEY,
@@ -365,9 +381,21 @@ export class OrderMonitorService {
         }
       }
 
-      const deliveredBatch =
+      const rawDeliveredBatch =
         (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
         [];
+      const deliveredBatch = rawDeliveredBatch
+        .filter((item) => nowMs - item.deliveredAt <= this.deliveredWindowMs)
+        .sort((a, b) => b.deliveredAt - a.deliveredAt);
+
+      if (deliveredBatch.length !== rawDeliveredBatch.length) {
+        await this.storage.set(
+          DELIVERED_BATCH_KEY,
+          deliveredBatch,
+          DELIVERED_BATCH_TTL_SECONDS,
+        );
+      }
+
       const watchlist =
         (await this.storage.get<ProcessedWatchMap>(PROCESSED_WATCHLIST_KEY)) ??
         {};
@@ -388,6 +416,7 @@ export class OrderMonitorService {
 
         const isOverdue = ageMs >= this.stuckThresholdMs;
         const cooldownElapsed =
+          force ||
           record.lastRemindedAt === null ||
           nowMs - record.lastRemindedAt >= this.stuckCooldownMs;
 
@@ -475,6 +504,8 @@ export class OrderMonitorService {
         deliveredOrders: deliveredBatch,
         stuckOrders: confirmedStuckEntries,
         stuckThresholdHours: this.stuckThresholdHours,
+        deliveredWindowDays: this.deliveredWindowDays,
+        includeEmptySections: force,
         nowMs,
       });
 
@@ -501,7 +532,6 @@ export class OrderMonitorService {
         };
       }
 
-      const sentDeliveredSns = new Set(deliveredBatch.map((d) => d.orderSn));
       const alertedStuckSns = confirmedStuckEntries.map((s) => s.orderSn);
 
       const jobId = this.queue.enqueue(digestMessage, undefined, {
@@ -513,19 +543,21 @@ export class OrderMonitorService {
           stuckCount: confirmedStuckEntries.length,
         },
         onSuccess: async () => {
-          // 1. Remove only the delivered items included in this digest
+          // 1. Prune only delivered items older than rolling window (retain orders from last 7 days)
           const latestDelivered =
             (await this.storage.get<DeliveredDigestEntry[]>(
               DELIVERED_BATCH_KEY,
             )) ?? [];
-          const remainingDelivered = latestDelivered.filter(
-            (item) => !sentDeliveredSns.has(item.orderSn),
+          const retainedDelivered = latestDelivered.filter(
+            (item) => nowMs - item.deliveredAt <= this.deliveredWindowMs,
           );
-          await this.storage.set(
-            DELIVERED_BATCH_KEY,
-            remainingDelivered,
-            DELIVERED_BATCH_TTL_SECONDS,
-          );
+          if (retainedDelivered.length !== latestDelivered.length) {
+            await this.storage.set(
+              DELIVERED_BATCH_KEY,
+              retainedDelivered,
+              DELIVERED_BATCH_TTL_SECONDS,
+            );
+          }
 
           // 2. Update remindCount and lastRemindedAt for alerted stuck orders
           if (alertedStuckSns.length > 0) {

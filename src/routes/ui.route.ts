@@ -196,13 +196,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="value" id="statWatch">0</div>
         </div>
         <div class="stat">
-          <div class="label">Giao xong chờ 9h/17h</div>
+          <div class="label">Giao thành công (7 ngày)</div>
           <div class="value" id="statDelivered">0</div>
         </div>
       </div>
       <div class="row" style="margin-top: 14px;">
+        <button id="btnRunDigest">📊 Gửi báo cáo ngay</button>
         <button id="btnTestZalo" class="success">Gửi tin test vào nhóm Zalo</button>
-        <button id="btnRunDigest" class="secondary">Chạy báo cáo gộp ngay</button>
         <button id="btnRefresh" class="secondary">Tải lại trạng thái</button>
       </div>
       <div id="actionAlert" class="alert"></div>
@@ -387,18 +387,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     });
 
     btnRunDigest.addEventListener('click', async () => {
-      showAlert('actionAlert', 'info', 'Đang chạy kiểm tra & xuất báo cáo gộp...');
+      btnRunDigest.disabled = true;
+      showAlert('actionAlert', 'info', 'Đang tổng hợp và gửi báo cáo vào nhóm Zalo...');
       try {
-        const res = await apiFetch('/admin/orders/run-digest', { method: 'POST', body: '{}' });
+        const res = await apiFetch('/admin/orders/run-digest', {
+          method: 'POST',
+          body: JSON.stringify({ force: true }),
+        });
         const d = res.digest || {};
         showAlert(
           'actionAlert',
           'ok',
-          '📊 Kết quả báo cáo: ' + d.status + ' (Đơn giao: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')'
+          '✅ Đã gửi báo cáo vào nhóm Zalo! (Đơn thành công 7 ngày: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')'
         );
         void loadStatus();
       } catch (err) {
-        showAlert('actionAlert', 'err', '❌ Chạy báo cáo thất bại: ' + err.message);
+        showAlert('actionAlert', 'err', '❌ Gửi báo cáo thất bại: ' + err.message);
+      } finally {
+        btnRunDigest.disabled = false;
       }
     });
 

@@ -144,21 +144,26 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     try {
       const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0); // 17:00 VN
 
-      // Record 2 delivered orders + 1 duplicate delivered event (must deduplicate!)
+      // Record 2 delivered orders within last 7 days + 1 duplicate + 1 old order (> 7 days, must be pruned!)
       await monitor.recordDeliveredOrder({
         orderSn: '261206DELIV01',
-        deliveredAtMs: nowMs - HOUR_MS,
+        deliveredAtMs: nowMs - 2 * 24 * HOUR_MS,
         orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
       });
       await monitor.recordDeliveredOrder({
         orderSn: '261206DELIV01',
-        deliveredAtMs: nowMs - HOUR_MS,
+        deliveredAtMs: nowMs - 2 * 24 * HOUR_MS,
         orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
       });
       await monitor.recordDeliveredOrder({
         orderSn: '261206DELIV02',
         deliveredAtMs: nowMs - 30 * 60_000,
         orderDetail: makeOrder('261206DELIV02', 'TO_CONFIRM_RECEIVE', 350000, 'GHN'),
+      });
+      await monitor.recordDeliveredOrder({
+        orderSn: '261129OLD000',
+        deliveredAtMs: nowMs - 9 * 24 * HOUR_MS,
+        orderDetail: makeOrder('261129OLD000', 'TO_CONFIRM_RECEIVE', 999000),
       });
 
       // Track 2 stuck PROCESSED orders (> 24h)
@@ -184,16 +189,17 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       assert.equal(sent.length, 1);
       const msg = sent[0] ?? '';
       assert.ok(msg.includes('📊 BÁO CÁO ĐƠN HÀNG ĐỊNH KỲ'));
-      assert.ok(msg.includes('✅ ĐƠN ĐÃ GIAO TỚI KHÁCH: 2 đơn (550.000đ)'));
+      assert.ok(msg.includes('✅ ĐƠN GIAO THÀNH CÔNG (7 NGÀY QUA): 2 đơn (550.000đ)'));
       assert.ok(msg.includes('261206DELIV01'));
       assert.ok(msg.includes('261206DELIV02'));
+      assert.equal(msg.includes('261129OLD000'), false);
       assert.ok(msg.includes('⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > 24H: 2 đơn'));
       assert.ok(msg.includes('261207STUCK02 — Chờ 38h ⚠️ (Nhắc lần 1)'));
       assert.ok(msg.includes('261207STUCK01 — Chờ 26h (Nhắc lần 1)'));
 
-      // Delivered batch must now be cleared
-      const summary = await monitor.getStatusSummary();
-      assert.equal(summary.pendingDeliveredCount, 0);
+      // Rolling 7-day delivered orders are retained for subsequent 9h/15h digests (old >7d pruned)
+      const summary = await monitor.getStatusSummary(nowMs);
+      assert.equal(summary.pendingDeliveredCount, 2);
     } finally {
       monitor.close();
       queue.stop();
@@ -266,7 +272,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     }
   });
 
-  it('enforces 6h cooldown (9h -> 17h slot) and retires stuck order after maxReminders=3, plus prevents duplicate slot firing', async () => {
+  it('enforces 5h cooldown (9h -> 15h slot) and retires stuck order after maxReminders=3, plus prevents duplicate slot firing', async () => {
     const storage = new StorageService();
     const sent: string[] = [];
 
@@ -294,9 +300,9 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       shopee: mockShopee,
       queue,
       logger: silentLogger,
-      digestHoursVn: [9, 17],
+      digestHoursVn: [9, 15],
       stuckThresholdHours: 24,
-      stuckCooldownHours: 6,
+      stuckCooldownHours: 5,
       stuckMaxReminders: 3,
       enableScheduler: false,
     });
@@ -321,29 +327,29 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       const sameSlot = await monitor.checkScheduledSlot(slot9Am + 25 * 60_000);
       assert.equal(sameSlot, null);
 
-      // Manual run only 3 hours later (< 6h cooldown) -> skipped!
+      // Manual run only 3 hours later (< 5h cooldown) -> skipped!
       const tooSoon = await monitor.runDigest({ nowMs: slot9Am + 3 * HOUR_MS });
       assert.equal(tooSoon.status, 'empty');
       assert.equal(sent.length, 1);
 
-      // 2nd scheduled run at 17:05 VN (8 hours later >= 6h cooldown) -> Remind #2
-      const slot5Pm = slot9Am + 8 * HOUR_MS;
-      const r2 = await monitor.checkScheduledSlot(slot5Pm);
+      // 2nd scheduled run at 15:05 VN (6 hours later >= 5h cooldown) -> Remind #2
+      const slot3Pm = slot9Am + 6 * HOUR_MS;
+      const r2 = await monitor.checkScheduledSlot(slot3Pm);
       assert.equal(r2?.status, 'enqueued');
       await waitForQueueIdle(queue);
       assert.equal(sent.length, 2);
       assert.ok(sent[1]?.includes('(Nhắc lần 2)'));
 
-      // 3rd scheduled run next morning 09:05 VN (+16 hours) -> Remind #3 (final!)
-      const nextDay9Am = slot5Pm + 16 * HOUR_MS;
+      // 3rd scheduled run next morning 09:05 VN (+18 hours) -> Remind #3 (final!)
+      const nextDay9Am = slot3Pm + 18 * HOUR_MS;
       const r3 = await monitor.checkScheduledSlot(nextDay9Am);
       assert.equal(r3?.status, 'enqueued');
       await waitForQueueIdle(queue);
       assert.equal(sent.length, 3);
       assert.ok(sent[2]?.includes('(Nhắc lần 3)'));
 
-      // Next 17:05 VN -> retired after 3 reminders, 0 further messages!
-      const afterMax = await monitor.checkScheduledSlot(nextDay9Am + 8 * HOUR_MS);
+      // Next 15:05 VN -> retired after 3 reminders, 0 further messages!
+      const afterMax = await monitor.checkScheduledSlot(nextDay9Am + 6 * HOUR_MS);
       assert.equal(afterMax?.status, 'empty');
       assert.equal(sent.length, 3);
       assert.equal((await monitor.getStatusSummary()).watchingProcessedCount, 0);

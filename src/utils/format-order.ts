@@ -199,6 +199,8 @@ export interface CombinedDigestOptions {
   deliveredOrders: DeliveredDigestEntry[];
   stuckOrders: StuckProcessedDigestEntry[];
   stuckThresholdHours: number;
+  deliveredWindowDays?: number;
+  includeEmptySections?: boolean;
   nowMs?: number;
   maxItemsPerSection?: number;
 }
@@ -214,18 +216,20 @@ export function formatCombinedDigestMessage(
     deliveredOrders,
     stuckOrders,
     stuckThresholdHours,
+    deliveredWindowDays = 7,
+    includeEmptySections = false,
     nowMs = Date.now(),
     maxItemsPerSection = DEFAULT_MAX_DIGEST_ITEMS,
   } = options;
 
-  if (deliveredOrders.length === 0 && stuckOrders.length === 0) {
+  if (!includeEmptySections && deliveredOrders.length === 0 && stuckOrders.length === 0) {
     return null;
   }
 
   const timeLabel = getVietnamDateParts(nowMs).formatted;
   const lines: string[] = [`📊 BÁO CÁO ĐƠN HÀNG ĐỊNH KỲ (${timeLabel})`];
 
-  if (deliveredOrders.length > 0) {
+  if (deliveredOrders.length > 0 || includeEmptySections) {
     const totalRevenue = deliveredOrders.reduce(
       (sum, item) =>
         sum + (Number.isFinite(item.totalAmount) ? item.totalAmount : 0),
@@ -234,7 +238,7 @@ export function formatCombinedDigestMessage(
 
     lines.push('');
     lines.push(
-      `✅ ĐƠN ĐÃ GIAO TỚI KHÁCH: ${deliveredOrders.length} đơn (${formatVnd(totalRevenue)})`,
+      `✅ ĐƠN GIAO THÀNH CÔNG (${deliveredWindowDays} NGÀY QUA): ${deliveredOrders.length} đơn (${formatVnd(totalRevenue)})`,
     );
 
     const visibleDelivered = deliveredOrders.slice(0, maxItemsPerSection);
@@ -254,48 +258,54 @@ export function formatCombinedDigestMessage(
     }
   }
 
-  if (stuckOrders.length > 0) {
+  if (stuckOrders.length > 0 || includeEmptySections) {
     lines.push('');
-    lines.push(
-      `⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > ${stuckThresholdHours}H: ${stuckOrders.length} đơn`,
-    );
-
-    const visibleStuck = stuckOrders.slice(0, maxItemsPerSection);
-    visibleStuck.forEach((item, idx) => {
-      const urgentIcon = item.waitedHours >= 36 ? ' ⚠️' : '';
+    if (stuckOrders.length === 0) {
       lines.push(
-        `${idx + 1}. ${item.orderSn} — Chờ ${item.waitedHours}h${urgentIcon} (Nhắc lần ${item.nextRemindNumber})`,
+        `⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > ${stuckThresholdHours}H: 0 đơn (Tất cả đơn đều đúng tiến độ!)`,
+      );
+    } else {
+      lines.push(
+        `⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > ${stuckThresholdHours}H: ${stuckOrders.length} đơn`,
       );
 
-      const detailParts: string[] = [];
-      if (item.carrier) {
-        detailParts.push(
-          item.trackingNumber
-            ? `${item.carrier} (${item.trackingNumber})`
-            : item.carrier,
+      const visibleStuck = stuckOrders.slice(0, maxItemsPerSection);
+      visibleStuck.forEach((item, idx) => {
+        const urgentIcon = item.waitedHours >= 36 ? ' ⚠️' : '';
+        lines.push(
+          `${idx + 1}. ${item.orderSn} — Chờ ${item.waitedHours}h${urgentIcon} (Nhắc lần ${item.nextRemindNumber})`,
         );
-      } else if (item.trackingNumber) {
-        detailParts.push(item.trackingNumber);
-      }
-      if (typeof item.totalAmount === 'number') {
-        detailParts.push(formatVnd(item.totalAmount));
-      }
-      if (detailParts.length > 0) {
-        lines.push(`   • ${detailParts.join(' | ')}`);
-      }
-      if (item.itemSummary) {
-        lines.push(`   • ${item.itemSummary}`);
-      }
-    });
 
-    const hiddenStuck = stuckOrders.length - visibleStuck.length;
-    if (hiddenStuck > 0) {
-      lines.push(`... và ${hiddenStuck} đơn kẹt khác.`);
+        const detailParts: string[] = [];
+        if (item.carrier) {
+          detailParts.push(
+            item.trackingNumber
+              ? `${item.carrier} (${item.trackingNumber})`
+              : item.carrier,
+          );
+        } else if (item.trackingNumber) {
+          detailParts.push(item.trackingNumber);
+        }
+        if (typeof item.totalAmount === 'number') {
+          detailParts.push(formatVnd(item.totalAmount));
+        }
+        if (detailParts.length > 0) {
+          lines.push(`   • ${detailParts.join(' | ')}`);
+        }
+        if (item.itemSummary) {
+          lines.push(`   • ${item.itemSummary}`);
+        }
+      });
+
+      const hiddenStuck = stuckOrders.length - visibleStuck.length;
+      if (hiddenStuck > 0) {
+        lines.push(`... và ${hiddenStuck} đơn kẹt khác.`);
+      }
+
+      lines.push(
+        `👉 Kiểm tra đóng gói / giục bưu tá: ${SHOPEE_TOSHIP_PORTAL_URL}`,
+      );
     }
-
-    lines.push(
-      `👉 Kiểm tra đóng gói / giục bưu tá: ${SHOPEE_TOSHIP_PORTAL_URL}`,
-    );
   }
 
   return lines.join('\n');

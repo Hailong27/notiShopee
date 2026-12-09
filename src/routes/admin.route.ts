@@ -45,6 +45,7 @@ const shopeeTokensBodySchema = z.object({
 
 const runDigestBodySchema = z
   .object({
+    force: z.boolean().optional(),
     useMock: z.boolean().optional(),
     dryRun: z.boolean().optional(),
   })
@@ -222,6 +223,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     const allowNonProdFlags = nodeEnv !== 'production';
 
     const result = await orderMonitor.runDigest({
+      force: Boolean(parsed?.force),
       useMock: allowNonProdFlags && Boolean(parsed?.useMock),
       dryRun: allowNonProdFlags && Boolean(parsed?.dryRun),
     });

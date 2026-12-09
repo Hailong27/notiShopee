@@ -140,14 +140,18 @@ const envSchema = z
         .enum(['TO_CONFIRM_RECEIVE', 'COMPLETED', 'OFF'])
         .default('TO_CONFIRM_RECEIVE'),
     ),
-    SHOPEE_DIGEST_HOURS_VN: csvVnHoursWithDefault('9,17'),
+    SHOPEE_DELIVERED_WINDOW_DAYS: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().min(1).max(30).default(7),
+    ),
+    SHOPEE_DIGEST_HOURS_VN: csvVnHoursWithDefault('9,15'),
     SHOPEE_STUCK_PROCESSED_HOURS: z.preprocess(
       emptyToUndefined,
       z.coerce.number().positive().default(24),
     ),
     SHOPEE_STUCK_COOLDOWN_HOURS: z.preprocess(
       emptyToUndefined,
-      z.coerce.number().positive().default(6),
+      z.coerce.number().positive().default(5),
     ),
     SHOPEE_STUCK_MAX_REMINDERS: z.preprocess(
       emptyToUndefined,

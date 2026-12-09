@@ -48,12 +48,14 @@ services:
         value: https://banhang.shopee.vn/portal/sale/order?search_type=order_sn&keyword={order_sn}
       - key: SHOPEE_DELIVERED_STATUS
         value: TO_CONFIRM_RECEIVE
+      - key: SHOPEE_DELIVERED_WINDOW_DAYS
+        value: "7"
       - key: SHOPEE_DIGEST_HOURS_VN
-        value: "9,17"
+        value: "9,15"
       - key: SHOPEE_STUCK_PROCESSED_HOURS
         value: "24"
       - key: SHOPEE_STUCK_COOLDOWN_HOURS
-        value: "6"
+        value: "5"
       - key: SHOPEE_STUCK_MAX_REMINDERS
         value: "3"
       - key: SHOPEE_SKIP_SIGNATURE_VERIFY
