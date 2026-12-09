@@ -7,6 +7,7 @@ import { env } from './config/env.js';
 import { adminRoute } from './routes/admin.route.js';
 import { healthRoute } from './routes/health.route.js';
 import { pancakeRoute } from './routes/pancake.route.js';
+import { uiRoute } from './routes/ui.route.js';
 import { webhookRoute } from './routes/webhook.route.js';
 import { OrderMonitorService } from './services/order-monitor.service.js';
 import { QueueService } from './services/queue.service.js';
@@ -51,6 +52,7 @@ const REDACT_PATHS = [
   'ZALO_CREDENTIALS_B64',
   'ADMIN_SECRET',
   'PANCAKE_WEBHOOK_SECRET',
+  'RENDER_API_KEY',
   'x-admin-secret',
   'x-api-key',
   'x-pancake-secret',
@@ -71,6 +73,7 @@ const REDACT_PATHS = [
   '*.partner_key',
   '*.partnerKey',
   '*.adminSecret',
+  '*.renderApiKey',
   '*.secret',
   '*.password',
   '*.credentials',
@@ -110,6 +113,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       credentialsB64: env.ZALO_CREDENTIALS_B64,
       defaultGroupId: env.ZALO_GROUP_ID,
       fallbackWebhookUrl: env.FALLBACK_WEBHOOK_URL,
+      renderApiKey: env.RENDER_API_KEY,
+      renderServiceId: env.RENDER_SERVICE_ID,
     });
 
   const shopee =
@@ -188,6 +193,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const pancakeShopeeOnly =
     options.pancakeShopeeOnly ?? env.PANCAKE_SHOPEE_ONLY;
 
+  app.register(uiRoute);
   app.register(healthRoute, { storage, zalo, queue });
   app.register(webhookRoute, {
     storage,

@@ -176,6 +176,32 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     });
   });
 
+  app.post('/admin/zalo/qr/start', async (_request, reply) => {
+    const qr = zalo.startQrLoginSession();
+    return reply.code(200).send({
+      status: 'ok',
+      zaloConnected: zalo.isConnected(),
+      qr,
+    });
+  });
+
+  app.get('/admin/zalo/qr/status', async (_request, reply) => {
+    return reply.code(200).send({
+      status: 'ok',
+      zaloConnected: zalo.isConnected(),
+      qr: zalo.getQrLoginStatus(),
+    });
+  });
+
+  app.post('/admin/zalo/qr/cancel', async (_request, reply) => {
+    zalo.cancelQrLoginSession();
+    return reply.code(200).send({
+      status: 'ok',
+      zaloConnected: zalo.isConnected(),
+      qr: zalo.getQrLoginStatus(),
+    });
+  });
+
   app.post('/admin/shopee/tokens', async (request, reply) => {
     const body = shopeeTokensBodySchema.parse(request.body);
     const shopeeTokens = await shopee.saveTokens({

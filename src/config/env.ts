@@ -171,6 +171,10 @@ const envSchema = z
     // Pancake POS Webhook integration (for Normal Shopee Shops via Pancake POS)
     PANCAKE_WEBHOOK_SECRET: optionalString(),
     PANCAKE_SHOPEE_ONLY: booleanWithDefault(false),
+
+    // Optional Render API auto-sync for ZALO_CREDENTIALS_B64 (RENDER_SERVICE_ID is auto-injected by Render)
+    RENDER_API_KEY: optionalString(),
+    RENDER_SERVICE_ID: optionalString(),
   })
   .refine((data) => data.ZALO_MAX_DELAY_MS >= data.ZALO_MIN_DELAY_MS, {
     message:

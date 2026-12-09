@@ -169,4 +169,36 @@ describe('Admin API security & operational endpoints', () => {
       await app.close();
     }
   });
+
+  it('serves the Web QR Dashboard at GET / and protects /admin/zalo/qr/* endpoints', async () => {
+    const adminSecret = 'qr-ui-admin-secret';
+    const app = buildApp({
+      adminSecret,
+      logger: false,
+    });
+
+    try {
+      const uiRes = await app.inject({ method: 'GET', url: '/' });
+      assert.equal(uiRes.statusCode, 200);
+      assert.ok((uiRes.headers['content-type'] ?? '').includes('text/html'));
+      assert.ok(uiRes.body.includes('NotiShopee'));
+      assert.ok(uiRes.body.includes('/admin/zalo/qr/start'));
+
+      const qrUnauth = await app.inject({
+        method: 'GET',
+        url: '/admin/zalo/qr/status',
+      });
+      assert.equal(qrUnauth.statusCode, 401);
+
+      const qrStatus = await app.inject({
+        method: 'GET',
+        url: '/admin/zalo/qr/status',
+        headers: { 'x-admin-secret': adminSecret },
+      });
+      assert.equal(qrStatus.statusCode, 200);
+      assert.equal(qrStatus.json().qr.state, 'idle');
+    } finally {
+      await app.close();
+    }
+  });
 });

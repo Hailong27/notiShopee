@@ -84,3 +84,7 @@ services:
         sync: false
       - key: PANCAKE_SHOPEE_ONLY
         value: "false"
+
+      # Optional: Auto-update ZALO_CREDENTIALS_B64 in Render Env after Web QR login
+      - key: RENDER_API_KEY
+        sync: false

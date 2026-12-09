@@ -1,0 +1,446 @@
+import type { FastifyPluginAsync } from 'fastify';
+
+const DASHBOARD_HTML = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NotiShopee — Quản trị & Gia hạn Zalo QR</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      color: #e2e8f0;
+    }
+    p.sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    input[type="password"], input[type="text"] {
+      flex: 1;
+      min-width: 200px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      background: #0f172a;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus { border-color: var(--primary); }
+    button {
+      padding: 10px 16px;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      color: white;
+      background: var(--primary);
+      transition: background 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { background: var(--primary-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    button.secondary:hover:not(:disabled) { background: #475569; }
+    button.danger { background: #dc2626; }
+    button.danger:hover:not(:disabled) { background: #b91c1c; }
+    button.success { background: #16a34a; }
+    button.success:hover:not(:disabled) { background: #15803d; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .stat {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .stat .label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .stat .value {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .badge.ok { background: rgba(34,197,94,0.18); color: #4ade80; }
+    .badge.err { background: rgba(239,68,68,0.18); color: #f87171; }
+    .badge.warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
+    .qr-box {
+      margin-top: 16px;
+      text-align: center;
+      padding: 20px;
+      background: #0f172a;
+      border: 1px dashed var(--card-border);
+      border-radius: 12px;
+    }
+    .qr-box img {
+      width: 240px;
+      height: 240px;
+      background: white;
+      padding: 10px;
+      border-radius: 12px;
+      display: block;
+      margin: 0 auto 12px;
+    }
+    .alert {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      line-height: 1.5;
+      display: none;
+    }
+    .alert.show { display: block; }
+    .alert.info { background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
+    .alert.ok { background: rgba(34,197,94,0.16); color: #86efac; border: 1px solid rgba(34,197,94,0.35); }
+    .alert.err { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>🛒 NotiShopee — Quản trị & Gia hạn Zalo QR</h1>
+      <p class="sub">
+        Quét mã QR trực tiếp trên trang này khi nick Zalo bị hết hạn phiên. Hệ thống sẽ tự động kết nối lại ngay lập tức, lưu vào Upstash Redis và cập nhật biến <code>ZALO_CREDENTIALS_B64</code> trên Render.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>1. Xác thực Quản trị (ADMIN_SECRET)</h2>
+      <div class="row">
+        <input id="secretInput" type="password" placeholder="Nhập ADMIN_SECRET..." autocomplete="off" />
+        <button id="btnCheck">Kết nối & Xem trạng thái</button>
+      </div>
+      <div id="authAlert" class="alert"></div>
+    </div>
+
+    <div id="dashboardSection" class="card hidden">
+      <h2>2. Trạng thái Hệ thống</h2>
+      <div class="stats">
+        <div class="stat">
+          <div class="label">Kết nối Zalo</div>
+          <div class="value" id="statZalo">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Bộ nhớ (Storage)</div>
+          <div class="value" id="statStorage">—</div>
+        </div>
+        <div class="stat">
+          <div class="label">Hàng đợi tin</div>
+          <div class="value" id="statQueue">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">Theo dõi kẹt 24h</div>
+          <div class="value" id="statWatch">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">Giao xong chờ 9h/17h</div>
+          <div class="value" id="statDelivered">0</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top: 14px;">
+        <button id="btnTestZalo" class="success">Gửi tin test vào nhóm Zalo</button>
+        <button id="btnRunDigest" class="secondary">Chạy báo cáo gộp ngay</button>
+        <button id="btnRefresh" class="secondary">Tải lại trạng thái</button>
+      </div>
+      <div id="actionAlert" class="alert"></div>
+    </div>
+
+    <div id="qrSection" class="card hidden">
+      <h2>3. Quét mã QR gia hạn phiên Zalo</h2>
+      <p class="sub" style="margin-bottom: 12px;">
+        Bấm nút bên dưới để tạo mã QR mới, mở app Zalo trên điện thoại quét mã rồi bấm <strong>Đăng nhập</strong>.
+      </p>
+      <div class="row">
+        <button id="btnStartQr">Tạo mã QR đăng nhập Zalo</button>
+        <button id="btnCancelQr" class="danger hidden">Hủy phiên QR</button>
+      </div>
+      <div id="qrBox" class="qr-box hidden">
+        <img id="qrImg" class="hidden" alt="Zalo Login QR Code" />
+        <div id="qrStatusText" style="font-size: 14px; color: #cbd5e1;"></div>
+      </div>
+      <div id="qrAlert" class="alert"></div>
+    </div>
+  </div>
+
+  <script>
+    const secretInput = document.getElementById('secretInput');
+    const btnCheck = document.getElementById('btnCheck');
+    const btnTestZalo = document.getElementById('btnTestZalo');
+    const btnRunDigest = document.getElementById('btnRunDigest');
+    const btnRefresh = document.getElementById('btnRefresh');
+    const btnStartQr = document.getElementById('btnStartQr');
+    const btnCancelQr = document.getElementById('btnCancelQr');
+
+    const dashboardSection = document.getElementById('dashboardSection');
+    const qrSection = document.getElementById('qrSection');
+    const qrBox = document.getElementById('qrBox');
+    const qrImg = document.getElementById('qrImg');
+    const qrStatusText = document.getElementById('qrStatusText');
+
+    let pollTimer = null;
+
+    function getSecret() {
+      return secretInput.value.trim();
+    }
+
+    function showAlert(id, type, text) {
+      const el = document.getElementById(id);
+      if (!text) {
+        el.className = 'alert';
+        el.textContent = '';
+        return;
+      }
+      el.className = 'alert show ' + type;
+      el.textContent = text;
+    }
+
+    async function apiFetch(path, options = {}) {
+      const secret = getSecret();
+      const headers = Object.assign(
+        { 'x-admin-secret': secret },
+        options.body ? { 'content-type': 'application/json' } : {},
+        options.headers || {}
+      );
+      const res = await fetch(path, Object.assign({}, options, { headers }));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || ('HTTP ' + res.status));
+      }
+      return data;
+    }
+
+    async function loadStatus() {
+      const secret = getSecret();
+      if (!secret) {
+        showAlert('authAlert', 'err', 'Vui lòng nhập ADMIN_SECRET trước.');
+        return false;
+      }
+      try {
+        const data = await apiFetch('/admin/status');
+        sessionStorage.setItem('noti_admin_secret', secret);
+        showAlert('authAlert', 'ok', 'Xác thực thành công!');
+        dashboardSection.classList.remove('hidden');
+        qrSection.classList.remove('hidden');
+
+        const statZalo = document.getElementById('statZalo');
+        statZalo.innerHTML = data.zalo?.connected
+          ? '<span class="badge ok">Đã kết nối</span>'
+          : '<span class="badge err">Mất kết nối</span>';
+        document.getElementById('statStorage').textContent = (data.storageMode || '—').toUpperCase();
+        document.getElementById('statQueue').textContent = String(data.queue?.length ?? 0);
+        document.getElementById('statWatch').textContent = String(data.monitor?.watchingProcessedCount ?? 0);
+        document.getElementById('statDelivered').textContent = String(data.monitor?.pendingDeliveredCount ?? 0);
+        return true;
+      } catch (err) {
+        showAlert('authAlert', 'err', 'Lỗi xác thực: ' + err.message);
+        dashboardSection.classList.add('hidden');
+        qrSection.classList.add('hidden');
+        return false;
+      }
+    }
+
+    function stopPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function renderQrState(qr) {
+      if (!qr || qr.state === 'idle') {
+        qrBox.classList.add('hidden');
+        btnCancelQr.classList.add('hidden');
+        btnStartQr.disabled = false;
+        stopPolling();
+        return;
+      }
+
+      qrBox.classList.remove('hidden');
+
+      if (qr.state === 'generating') {
+        qrImg.classList.add('hidden');
+        qrStatusText.textContent = '⏳ Đang tạo mã QR từ Zalo...';
+        btnCancelQr.classList.remove('hidden');
+        btnStartQr.disabled = true;
+      } else if (qr.state === 'waiting_scan') {
+        if (qr.qrImageBase64) {
+          qrImg.src = 'data:image/png;base64,' + qr.qrImageBase64;
+          qrImg.classList.remove('hidden');
+        }
+        qrStatusText.textContent = '📱 Mở ứng dụng Zalo trên điện thoại và quét mã QR này.';
+        btnCancelQr.classList.remove('hidden');
+        btnStartQr.disabled = true;
+      } else if (qr.state === 'scanned') {
+        qrImg.classList.add('hidden');
+        qrStatusText.textContent = '✅ Đã quét bởi "' + (qr.scannedDisplayName || 'Zalo') + '". Hãy bấm "Đăng nhập" trên điện thoại để xác nhận!';
+        btnCancelQr.classList.remove('hidden');
+        btnStartQr.disabled = true;
+      } else if (qr.state === 'success') {
+        qrImg.classList.add('hidden');
+        qrBox.classList.add('hidden');
+        btnCancelQr.classList.add('hidden');
+        btnStartQr.disabled = false;
+        stopPolling();
+        showAlert(
+          'qrAlert',
+          'ok',
+          '🎉 Gia hạn Zalo thành công (UID: ' + (qr.uid || 'OK') + ')! ' + (qr.renderEnvSyncMessage || '')
+        );
+        void loadStatus();
+      } else if (qr.state === 'expired' || qr.state === 'declined' || qr.state === 'error') {
+        qrImg.classList.add('hidden');
+        qrBox.classList.add('hidden');
+        btnCancelQr.classList.add('hidden');
+        btnStartQr.disabled = false;
+        stopPolling();
+        showAlert('qrAlert', 'err', qr.errorMessage || 'Đăng nhập QR thất bại.');
+      }
+    }
+
+    async function pollQrStatus() {
+      try {
+        const res = await apiFetch('/admin/zalo/qr/status');
+        renderQrState(res.qr);
+      } catch (err) {
+        stopPolling();
+        showAlert('qrAlert', 'err', 'Mất kết nối khi theo dõi QR: ' + err.message);
+      }
+    }
+
+    btnCheck.addEventListener('click', () => void loadStatus());
+    btnRefresh.addEventListener('click', () => {
+      showAlert('actionAlert', '', '');
+      void loadStatus();
+    });
+
+    btnTestZalo.addEventListener('click', async () => {
+      showAlert('actionAlert', 'info', 'Đang gửi tin nhắn test vào nhóm Zalo...');
+      try {
+        const res = await apiFetch('/admin/zalo/test', { method: 'POST', body: '{}' });
+        showAlert('actionAlert', 'ok', '✅ Đã gửi tin nhắn test thành công! (msgId: ' + (res.msgId || 'ok') + ')');
+      } catch (err) {
+        showAlert('actionAlert', 'err', '❌ Gửi test thất bại: ' + err.message);
+      }
+    });
+
+    btnRunDigest.addEventListener('click', async () => {
+      showAlert('actionAlert', 'info', 'Đang chạy kiểm tra & xuất báo cáo gộp...');
+      try {
+        const res = await apiFetch('/admin/orders/run-digest', { method: 'POST', body: '{}' });
+        const d = res.digest || {};
+        showAlert(
+          'actionAlert',
+          'ok',
+          '📊 Kết quả báo cáo: ' + d.status + ' (Đơn giao: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')'
+        );
+        void loadStatus();
+      } catch (err) {
+        showAlert('actionAlert', 'err', '❌ Chạy báo cáo thất bại: ' + err.message);
+      }
+    });
+
+    btnStartQr.addEventListener('click', async () => {
+      showAlert('qrAlert', '', '');
+      try {
+        const res = await apiFetch('/admin/zalo/qr/start', { method: 'POST', body: '{}' });
+        renderQrState(res.qr);
+        stopPolling();
+        pollTimer = setInterval(pollQrStatus, 1500);
+      } catch (err) {
+        showAlert('qrAlert', 'err', 'Không thể tạo mã QR: ' + err.message);
+      }
+    });
+
+    btnCancelQr.addEventListener('click', async () => {
+      stopPolling();
+      try {
+        const res = await apiFetch('/admin/zalo/qr/cancel', { method: 'POST', body: '{}' });
+        renderQrState(res.qr);
+        showAlert('qrAlert', 'info', 'Đã hủy phiên quét mã QR.');
+      } catch (err) {
+        showAlert('qrAlert', 'err', err.message);
+      }
+    });
+
+    // Auto-restore secret in current browser tab session if previously entered
+    const saved = sessionStorage.getItem('noti_admin_secret');
+    if (saved) {
+      secretInput.value = saved;
+      void loadStatus();
+    }
+  </script>
+</body>
+</html>
+`;
+
+export const uiRoute: FastifyPluginAsync = async (app) => {
+  const serveDashboard = async (_request: unknown, reply: { type: (t: string) => { code: (c: number) => { send: (body: string) => unknown } } }) => {
+    return reply.type('text/html; charset=utf-8').code(200).send(DASHBOARD_HTML);
+  };
+
+  app.get('/', serveDashboard);
+  app.get('/zalo-qr', serveDashboard);
+};
