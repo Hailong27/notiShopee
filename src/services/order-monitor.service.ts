@@ -68,6 +68,11 @@ export interface RunDigestResult {
   deliveredCount: number;
   stuckCount: number;
   removedNonStuckCount: number;
+  pancakeSync?: {
+    configured: boolean;
+    fetchedCount: number;
+    error?: string;
+  };
 }
 
 export interface OrderMonitorServiceOptions {
@@ -392,9 +397,7 @@ export class OrderMonitorService {
       }
 
       // Live-sync recent orders from Pancake POS Open API if configured (captures historical & missed webhook orders)
-      if (this.pancake?.isConfigured()) {
-        await this.syncFromPancakeApi(nowMs);
-      }
+      const pancakeSync = await this.syncFromPancakeApi(nowMs);
 
       const rawDeliveredBatch =
         (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
@@ -544,6 +547,7 @@ export class OrderMonitorService {
           deliveredCount: 0,
           stuckCount: 0,
           removedNonStuckCount,
+          pancakeSync,
         };
       }
 
@@ -626,6 +630,7 @@ export class OrderMonitorService {
         deliveredCount: deliveredBatch.length,
         stuckCount: confirmedStuckEntries.length,
         removedNonStuckCount,
+        pancakeSync,
       };
     } finally {
       if (!lockOwnedByQueue) {
@@ -634,9 +639,13 @@ export class OrderMonitorService {
     }
   }
 
-  private async syncFromPancakeApi(nowMs: number): Promise<void> {
+  private async syncFromPancakeApi(nowMs: number): Promise<{
+    configured: boolean;
+    fetchedCount: number;
+    error?: string;
+  }> {
     if (!this.pancake?.isConfigured()) {
-      return;
+      return { configured: false, fetchedCount: 0 };
     }
 
     try {
@@ -670,11 +679,15 @@ export class OrderMonitorService {
           });
         }
       }
+
+      return { configured: true, fetchedCount: orders.length };
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         { err },
         'Failed to sync recent orders from Pancake POS Open API; continuing with cached storage data',
       );
+      return { configured: true, fetchedCount: 0, error: message };
     }
   }
 }

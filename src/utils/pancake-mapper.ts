@@ -117,6 +117,16 @@ const KNOWN_SHOPEE_STATUSES = new Set([
   'TO_RETURN',
 ]);
 
+function normalizeVietnameseText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
 export function normalizePancakeStatus(order: UnknownRecord): string {
   const explicit = (
     asNonEmptyString(order.shopee_status) ??
@@ -128,25 +138,64 @@ export function normalizePancakeStatus(order: UnknownRecord): string {
     return explicit;
   }
 
+  // Priority 2: Match Pancake POS `status_name` (exact Vietnamese/English label from API)
+  const rawStatusName = asNonEmptyString(order.status_name);
+  if (rawStatusName) {
+    const name = normalizeVietnameseText(rawStatusName);
+    if (name.includes('da nhan') || name.includes('delivered') || name.includes('received')) {
+      return 'TO_CONFIRM_RECEIVE';
+    }
+    if (name.includes('da thu tien') || name.includes('hoan tat') || name.includes('completed')) {
+      return 'COMPLETED';
+    }
+    if (name.includes('da gui hang') || name.includes('dang giao') || name.includes('shipped')) {
+      return 'SHIPPED';
+    }
+    if (
+      name.includes('cho chuyen hang') ||
+      name.includes('cho lay hang') ||
+      name.includes('dang dong hang') ||
+      name.includes('cho in') ||
+      name.includes('da in') ||
+      name.includes('packing')
+    ) {
+      return 'PROCESSED';
+    }
+    if (name.includes('da huy') || name.includes('cancel')) {
+      return 'CANCELLED';
+    }
+    if (name.includes('dang hoan') || name.includes('da hoan') || name.includes('hoan 1 phan') || name.includes('hoan mot phan') || name.includes('return')) {
+      return 'TO_RETURN';
+    }
+    if (name === 'moi' || name.includes('cho xac nhan') || name.includes('da xac nhan') || name === 'new') {
+      return 'READY_TO_SHIP';
+    }
+  }
+
+  // Priority 3: Official Pancake POS v1 numeric `status` codes
   const numericStatus = asFiniteNumber(order.status);
   switch (numericStatus) {
-    case 0:
-    case 1:
+    case 0: // Mới
+    case 1: // Đã xác nhận
+    case 17: // Chờ xác nhận
       return 'READY_TO_SHIP';
-    case 4:
-    case 5:
-    case 6:
-    case 8:
+    case 8: // Đang đóng hàng
+    case 9: // Chờ chuyển hàng
+    case 12: // Chờ in
+    case 13: // Đã in
       return 'PROCESSED';
-    case 9:
+    case 2: // Đã gửi hàng
       return 'SHIPPED';
-    case 11:
+    case 3: // Đã nhận
       return 'TO_CONFIRM_RECEIVE';
-    case 20:
+    case 16: // Đã thu tiền
       return 'COMPLETED';
-    case 16:
-    case 17:
+    case 7: // Đã hủy
       return 'CANCELLED';
+    case 5: // Hoàn một phần
+    case 6: // Đã hoàn
+    case 15: // Đang hoàn
+      return 'TO_RETURN';
     default:
       return 'UNKNOWN';
   }

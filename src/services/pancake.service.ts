@@ -61,10 +61,7 @@ export class PancakeService {
 
     const nowMs = options?.nowMs ?? Date.now();
     const lookbackDays = Math.max(1, options?.lookbackDays ?? 8);
-    const startSec = Math.floor(
-      (nowMs - lookbackDays * 24 * 60 * 60 * 1000) / 1000,
-    );
-    const endSec = Math.floor(nowMs / 1000);
+    const cutoffMs = nowMs - lookbackDays * 24 * 60 * 60 * 1000;
 
     const results: NormalizedPancakeOrder[] = [];
     const seenOrderSns = new Set<string>();
@@ -76,9 +73,6 @@ export class PancakeService {
       url.searchParams.set('api_key', this.apiKey);
       url.searchParams.set('page_size', String(PAGE_SIZE));
       url.searchParams.set('page_number', String(page));
-      url.searchParams.set('startDateTime', String(startSec));
-      url.searchParams.set('endDateTime', String(endSec));
-      url.searchParams.set('updateStatus', 'updated_at');
 
       const response = await fetch(url, {
         method: 'GET',
@@ -97,10 +91,15 @@ export class PancakeService {
       }
 
       const rawItems = Array.isArray(payload.data) ? payload.data : [];
+      let allOlderThanCutoff = rawItems.length > 0;
+
       for (const rawOrder of rawItems) {
         const normalized = parsePancakeWebhookOrder(rawOrder);
         if (!normalized) {
           continue;
+        }
+        if (normalized.eventTimeMs >= cutoffMs) {
+          allOlderThanCutoff = false;
         }
         if (this.shopeeOnly && !normalized.isShopeeOrder) {
           continue;
@@ -119,7 +118,7 @@ export class PancakeService {
             ? page
             : MAX_PAGES;
 
-      if (page >= totalPages || rawItems.length < PAGE_SIZE) {
+      if (page >= totalPages || rawItems.length < PAGE_SIZE || allOlderThanCutoff) {
         break;
       }
     }

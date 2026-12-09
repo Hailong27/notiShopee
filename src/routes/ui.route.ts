@@ -395,10 +395,15 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           body: JSON.stringify({ force: true }),
         });
         const d = res.digest || {};
+        const syncNote = d.pancakeSync?.error
+          ? ' | ⚠️ Lỗi Pancake API: ' + d.pancakeSync.error
+          : d.pancakeSync?.configured
+            ? ' | Pancake API đã kéo: ' + d.pancakeSync.fetchedCount + ' đơn'
+            : ' | (Chưa cấu hình PANCAKE_API_KEY/PANCAKE_SHOP_ID)';
         showAlert(
           'actionAlert',
-          'ok',
-          '✅ Đã gửi báo cáo vào nhóm Zalo! (Đơn thành công 7 ngày: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')'
+          d.pancakeSync?.error ? 'err' : 'ok',
+          '✅ Đã gửi báo cáo vào nhóm Zalo! (Đơn thành công 7 ngày: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')' + syncNote
         );
         void loadStatus();
       } catch (err) {

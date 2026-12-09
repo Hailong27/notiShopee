@@ -60,7 +60,7 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
       const querySecretRes = await app.inject({
         method: 'POST',
         url: '/webhooks/pancake?secret=pancake-secret-2026',
-        payload: { id: 'DH001', status: 9 },
+        payload: { id: 'DH001', status: 2, status_name: 'Đã gửi hàng' },
       });
       assert.equal(querySecretRes.statusCode, 200);
     } finally {
@@ -149,7 +149,7 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
       });
       assert.equal(resNewDup.json().status, 'duplicate');
 
-      // 2. Status 8 (Chờ chuyển hàng) with tracking code -> Stage 2 PROCESSED + tracked in watchlist
+      // 2. Status 9 (Chờ chuyển hàng) with tracking code -> Stage 2 PROCESSED + tracked in watchlist
       const resProc = await app.inject({
         method: 'POST',
         url: '/webhooks/pancake',
@@ -158,7 +158,8 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
           event_type: 'orders',
           data: {
             ...baseOrder,
-            status: 8,
+            status: 9,
+            status_name: 'Chờ chuyển hàng',
             partner: {
               partner_name: 'SPX Express',
               extend_code: 'SPXVN8899001122',
@@ -179,12 +180,15 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
         1,
       );
 
-      // 3. Status 9 (Đã gửi hàng / SHIPPED) -> removed from 24h stuck watchlist
+      // 3. Status 2 (Đã gửi hàng / SHIPPED) -> removed from 24h stuck watchlist
       const resShipped = await app.inject({
         method: 'POST',
         url: '/webhooks/pancake',
         headers: { 'x-api-key': 'pos-key-123' },
-        payload: { event_type: 'orders', data: { ...baseOrder, status: 9 } },
+        payload: {
+          event_type: 'orders',
+          data: { ...baseOrder, status: 2, status_name: 'Đã gửi hàng' },
+        },
       });
       assert.equal(resShipped.statusCode, 200);
       assert.equal(
@@ -192,12 +196,15 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
         0,
       );
 
-      // 4. Status 11 (Đã nhận / TO_CONFIRM_RECEIVE) -> queued for 9h/17h digest
+      // 4. Status 3 (Đã nhận / TO_CONFIRM_RECEIVE) -> queued for 9h/15h digest
       const resDelivered = await app.inject({
         method: 'POST',
         url: '/webhooks/pancake',
         headers: { 'x-api-key': 'pos-key-123' },
-        payload: { event_type: 'orders', data: { ...baseOrder, status: 11 } },
+        payload: {
+          event_type: 'orders',
+          data: { ...baseOrder, status: 3, status_name: 'Đã nhận' },
+        },
       });
       assert.equal(resDelivered.statusCode, 200);
       assert.equal(resDelivered.json().status, 'queued_for_digest');
