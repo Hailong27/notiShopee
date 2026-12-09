@@ -6,6 +6,7 @@ import {
   type DeliveredDigestEntry,
   type StuckProcessedDigestEntry,
 } from '../utils/format-order.js';
+import type { PancakeService } from './pancake.service.js';
 import type { QueueService } from './queue.service.js';
 import type { ShopeeOrderDetail, ShopeeService } from './shopee.service.js';
 import type { StorageService } from './storage.service.js';
@@ -57,6 +58,7 @@ export interface OrderMonitorStatus {
   stuckThresholdHours: number;
   stuckCooldownHours: number;
   stuckMaxReminders: number;
+  pancakeApiSyncEnabled: boolean;
 }
 
 export interface RunDigestResult {
@@ -71,6 +73,7 @@ export interface RunDigestResult {
 export interface OrderMonitorServiceOptions {
   storage: StorageService;
   shopee: ShopeeService;
+  pancake?: PancakeService;
   queue: QueueService;
   logger: FastifyBaseLogger;
   deliveredStatusTrigger?: DeliveredTriggerStatus;
@@ -86,6 +89,7 @@ export interface OrderMonitorServiceOptions {
 export class OrderMonitorService {
   private readonly storage: StorageService;
   private readonly shopee: ShopeeService;
+  private readonly pancake?: PancakeService;
   private readonly queue: QueueService;
   private readonly logger: FastifyBaseLogger;
   public readonly deliveredStatusTrigger: DeliveredTriggerStatus;
@@ -103,6 +107,7 @@ export class OrderMonitorService {
   constructor(options: OrderMonitorServiceOptions) {
     this.storage = options.storage;
     this.shopee = options.shopee;
+    this.pancake = options.pancake;
     this.queue = options.queue;
     this.logger = options.logger;
     this.deliveredStatusTrigger =
@@ -138,7 +143,11 @@ export class OrderMonitorService {
     if (this.deliveredStatusTrigger === 'OFF') {
       return false;
     }
-    return orderStatus.trim().toUpperCase() === this.deliveredStatusTrigger;
+    const normalized = orderStatus.trim().toUpperCase();
+    if (this.deliveredStatusTrigger === 'TO_CONFIRM_RECEIVE') {
+      return normalized === 'TO_CONFIRM_RECEIVE' || normalized === 'COMPLETED';
+    }
+    return normalized === this.deliveredStatusTrigger;
   }
 
   public isPostProcessedStatus(orderStatus: string): boolean {
@@ -304,6 +313,7 @@ export class OrderMonitorService {
       stuckThresholdHours: this.stuckThresholdHours,
       stuckCooldownHours: this.stuckCooldownHours,
       stuckMaxReminders: this.stuckMaxReminders,
+      pancakeApiSyncEnabled: Boolean(this.pancake?.isConfigured()),
     };
   }
 
@@ -379,6 +389,11 @@ export class OrderMonitorService {
             removedNonStuckCount: 0,
           };
         }
+      }
+
+      // Live-sync recent orders from Pancake POS Open API if configured (captures historical & missed webhook orders)
+      if (this.pancake?.isConfigured()) {
+        await this.syncFromPancakeApi(nowMs);
       }
 
       const rawDeliveredBatch =
@@ -616,6 +631,50 @@ export class OrderMonitorService {
       if (!lockOwnedByQueue) {
         await this.storage.del(DIGEST_RUN_LOCK_KEY).catch(() => {});
       }
+    }
+  }
+
+  private async syncFromPancakeApi(nowMs: number): Promise<void> {
+    if (!this.pancake?.isConfigured()) {
+      return;
+    }
+
+    try {
+      const orders = await this.pancake.fetchRecentOrders({
+        lookbackDays: this.deliveredWindowDays + 1,
+        nowMs,
+      });
+
+      for (const order of orders) {
+        if (this.isPostProcessedStatus(order.orderStatus)) {
+          await this.untrackProcessedOrder(order.orderSn);
+        }
+
+        if (order.orderStatus === 'PROCESSED') {
+          await this.trackProcessedOrder({
+            orderSn: order.orderSn,
+            processedAtMs: order.eventTimeMs,
+            orderDetail: order.orderDetail,
+            trackingNumber: order.trackingNumber,
+          });
+        }
+
+        if (
+          this.isDeliveredTrigger(order.orderStatus) &&
+          nowMs - order.eventTimeMs <= this.deliveredWindowMs
+        ) {
+          await this.recordDeliveredOrder({
+            orderSn: order.orderSn,
+            deliveredAtMs: order.eventTimeMs,
+            orderDetail: order.orderDetail,
+          });
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        { err },
+        'Failed to sync recent orders from Pancake POS Open API; continuing with cached storage data',
+      );
     }
   }
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { FastifyBaseLogger } from 'fastify';
 import { OrderMonitorService } from '../src/services/order-monitor.service.js';
+import type { PancakeService } from '../src/services/pancake.service.js';
 import { QueueService } from '../src/services/queue.service.js';
 import type {
   ShopeeOrderDetail,
@@ -353,6 +354,87 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       assert.equal(afterMax?.status, 'empty');
       assert.equal(sent.length, 3);
       assert.equal((await monitor.getStatusSummary()).watchingProcessedCount, 0);
+    } finally {
+      monitor.close();
+      queue.stop();
+      storage.close();
+    }
+  });
+
+  it('live-syncs historical delivered and stuck PROCESSED orders from Pancake Open API when running digest', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const queue = new QueueService({
+      zaloService: {
+        sendGroupMessage: async (msg) => {
+          sent.push(msg);
+          return { message: { msgId: sent.length }, attachment: [] };
+        },
+      },
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    const mockShopee = {
+      getOrderDetailsBatch: async () => new Map(),
+    } as unknown as ShopeeService;
+
+    const nowMs = Date.UTC(2026, 11, 9, 7, 25, 0); // 14:25 VN
+    const mockPancake = {
+      isConfigured: () => true,
+      fetchRecentOrders: async () => [
+        {
+          orderSn: '2612042EFVNCN5',
+          orderStatus: 'TO_CONFIRM_RECEIVE',
+          rawStatus: 11,
+          isShopeeOrder: true,
+          eventTimeMs: nowMs - 4 * HOUR_MS,
+          orderDetail: makeOrder('2612042EFVNCN5', 'TO_CONFIRM_RECEIVE', 326000),
+        },
+        {
+          orderSn: '26120792XW2APQ',
+          orderStatus: 'SHIPPED',
+          rawStatus: 9,
+          isShopeeOrder: true,
+          eventTimeMs: nowMs - 4 * HOUR_MS,
+          orderDetail: makeOrder('26120792XW2APQ', 'SHIPPED', 326000),
+        },
+        {
+          orderSn: '261207STUCKAPI',
+          orderStatus: 'PROCESSED',
+          rawStatus: 8,
+          isShopeeOrder: true,
+          eventTimeMs: nowMs - 28 * HOUR_MS,
+          trackingNumber: 'SPXVN777888',
+          orderDetail: makeOrder('261207STUCKAPI', 'PROCESSED', 210000),
+        },
+      ],
+    } as unknown as PancakeService;
+
+    const monitor = new OrderMonitorService({
+      storage,
+      shopee: mockShopee,
+      pancake: mockPancake,
+      queue,
+      logger: silentLogger,
+      enableScheduler: false,
+    });
+
+    try {
+      const res = await monitor.runDigest({ nowMs, force: true });
+      assert.equal(res.status, 'enqueued');
+      assert.equal(res.deliveredCount, 1);
+      assert.equal(res.stuckCount, 1);
+
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 1);
+      const msg = sent[0] ?? '';
+      assert.ok(msg.includes('✅ ĐƠN GIAO THÀNH CÔNG (7 NGÀY QUA): 1 đơn (326.000đ)'));
+      assert.ok(msg.includes('2612042EFVNCN5'));
+      assert.ok(msg.includes('261207STUCKAPI'));
+      assert.equal(msg.includes('26120792XW2APQ'), false);
     } finally {
       monitor.close();
       queue.stop();

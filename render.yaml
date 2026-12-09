@@ -81,11 +81,17 @@ services:
       - key: ADMIN_SECRET
         sync: false
 
-      # Pancake POS Webhook (pos.pages.fm -> /webhooks/pancake)
+      # Pancake POS Webhook & Open API (pos.pages.fm -> /webhooks/pancake)
       - key: PANCAKE_WEBHOOK_SECRET
         sync: false
       - key: PANCAKE_SHOPEE_ONLY
         value: "false"
+      - key: PANCAKE_API_KEY
+        sync: false
+      - key: PANCAKE_SHOP_ID
+        sync: false
+      - key: PANCAKE_API_BASE_URL
+        value: https://pos.pages.fm/api/v1
 
       # Optional: Auto-update ZALO_CREDENTIALS_B64 in Render Env after Web QR login
       - key: RENDER_API_KEY

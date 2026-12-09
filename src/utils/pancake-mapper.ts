@@ -233,6 +233,7 @@ export function parsePancakeWebhookOrder(
     asNonEmptyString(order.marketplace_id) ??
     asNonEmptyString(order.ecommerce_id) ??
     asNonEmptyString(order.partner_order_id) ??
+    asNonEmptyString(order.display_id) ??
     asNonEmptyString(order.id) ??
     asNonEmptyString(order.system_id);
 

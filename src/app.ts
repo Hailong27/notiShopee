@@ -10,6 +10,7 @@ import { pancakeRoute } from './routes/pancake.route.js';
 import { uiRoute } from './routes/ui.route.js';
 import { webhookRoute } from './routes/webhook.route.js';
 import { OrderMonitorService } from './services/order-monitor.service.js';
+import { PancakeService } from './services/pancake.service.js';
 import { QueueService } from './services/queue.service.js';
 import { ShopeeService } from './services/shopee.service.js';
 import { StorageService } from './services/storage.service.js';
@@ -20,6 +21,7 @@ declare module 'fastify' {
     storage: StorageService;
     zalo: ZaloService;
     shopee: ShopeeService;
+    pancake: PancakeService;
     queue: QueueService;
     orderMonitor: OrderMonitorService;
   }
@@ -29,6 +31,7 @@ export interface BuildAppOptions {
   storage?: StorageService;
   zalo?: ZaloService;
   shopee?: ShopeeService;
+  pancake?: PancakeService;
   queue?: QueueService;
   orderMonitor?: OrderMonitorService;
   enableScheduler?: boolean;
@@ -52,6 +55,7 @@ const REDACT_PATHS = [
   'ZALO_CREDENTIALS_B64',
   'ADMIN_SECRET',
   'PANCAKE_WEBHOOK_SECRET',
+  'PANCAKE_API_KEY',
   'RENDER_API_KEY',
   'x-admin-secret',
   'x-api-key',
@@ -73,6 +77,7 @@ const REDACT_PATHS = [
   '*.partner_key',
   '*.partnerKey',
   '*.adminSecret',
+  '*.pancakeApiKey',
   '*.renderApiKey',
   '*.secret',
   '*.password',
@@ -134,6 +139,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       shippingDocType: env.SHOPEE_SHIPPING_DOC_TYPE,
     });
 
+  const pancake =
+    options.pancake ??
+    new PancakeService({
+      logger: app.log.child({ module: 'pancake-api' }),
+      apiKey: env.PANCAKE_API_KEY,
+      shopId: env.PANCAKE_SHOP_ID,
+      apiBaseUrl: env.PANCAKE_API_BASE_URL,
+      shopeeOnly: options.pancakeShopeeOnly ?? env.PANCAKE_SHOPEE_ONLY,
+    });
+
   const queue =
     options.queue ??
     new QueueService({
@@ -152,6 +167,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new OrderMonitorService({
       storage,
       shopee,
+      pancake,
       queue,
       logger: app.log.child({ module: 'order-monitor' }),
       deliveredStatusTrigger: env.SHOPEE_DELIVERED_STATUS,
@@ -166,6 +182,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.decorate('storage', storage);
   app.decorate('zalo', zalo);
   app.decorate('shopee', shopee);
+  app.decorate('pancake', pancake);
   app.decorate('queue', queue);
   app.decorate('orderMonitor', orderMonitor);
 

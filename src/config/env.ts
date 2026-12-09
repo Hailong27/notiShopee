@@ -172,9 +172,18 @@ const envSchema = z
     // Admin API protection (Phase 4)
     ADMIN_SECRET: optionalString(),
 
-    // Pancake POS Webhook integration (for Normal Shopee Shops via Pancake POS)
+    // Pancake POS Webhook & Open API integration (for Normal Shopee Shops via Pancake POS)
     PANCAKE_WEBHOOK_SECRET: optionalString(),
     PANCAKE_SHOPEE_ONLY: booleanWithDefault(false),
+    PANCAKE_API_KEY: optionalString(),
+    PANCAKE_SHOP_ID: optionalString(),
+    PANCAKE_API_BASE_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .url()
+        .default('https://pos.pages.fm/api/v1')
+        .transform((url) => url.replace(/\/+$/, '')),
+    ),
 
     // Optional Render API auto-sync for ZALO_CREDENTIALS_B64 (RENDER_SERVICE_ID is auto-injected by Render)
     RENDER_API_KEY: optionalString(),
