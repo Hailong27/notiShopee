@@ -24,6 +24,9 @@ describe('Admin API security & operational endpoints', () => {
   it('returns 503 when ADMIN_SECRET is not configured', async () => {
     const app = buildApp({
       adminSecret: '',
+      adminPassword: '',
+      managerSecret: '',
+      managerPassword: '',
       logger: false,
     });
 
@@ -197,6 +200,95 @@ describe('Admin API security & operational endpoints', () => {
       });
       assert.equal(qrStatus.statusCode, 200);
       assert.equal(qrStatus.json().qr.state, 'idle');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('supports role-based login for admin and manager and restricts manager to Shopee & WordPress orders', async () => {
+    const app = buildApp({
+      adminSecret: 'root-admin-secret',
+      adminUsername: 'admin',
+      adminPassword: 'admin-pass-123',
+      managerUsername: 'manager',
+      managerSecret: 'manager-pass-123',
+      logger: false,
+    });
+
+    try {
+      // Wrong password rejected
+      const badLogin = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { username: 'manager', password: 'wrong' },
+      });
+      assert.equal(badLogin.statusCode, 401);
+
+      // Manager login succeeds
+      const managerLogin = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { username: 'manager', password: 'manager-pass-123' },
+      });
+      assert.equal(managerLogin.statusCode, 200);
+      const managerBody = managerLogin.json();
+      assert.equal(managerBody.user.role, 'manager');
+      const managerToken = managerBody.token as string;
+
+      // Manager CAN access /auth/me, /admin/shopee/orders, /admin/woo/orders
+      const meRes = await app.inject({
+        method: 'GET',
+        url: '/auth/me',
+        headers: { authorization: `Bearer ${managerToken}` },
+      });
+      assert.equal(meRes.statusCode, 200);
+      assert.equal(meRes.json().user.role, 'manager');
+
+      const shopeeRes = await app.inject({
+        method: 'GET',
+        url: '/admin/shopee/orders',
+        headers: { authorization: `Bearer ${managerToken}` },
+      });
+      assert.equal(shopeeRes.statusCode, 200);
+
+      const wooRes = await app.inject({
+        method: 'GET',
+        url: '/admin/woo/orders',
+        headers: { authorization: `Bearer ${managerToken}` },
+      });
+      assert.equal(wooRes.statusCode, 200);
+
+      // Manager CANNOT access system settings (/admin/status, /admin/zalo/test)
+      const forbiddenStatus = await app.inject({
+        method: 'GET',
+        url: '/admin/status',
+        headers: { authorization: `Bearer ${managerToken}` },
+      });
+      assert.equal(forbiddenStatus.statusCode, 403);
+
+      const forbiddenZalo = await app.inject({
+        method: 'POST',
+        url: '/admin/zalo/test',
+        headers: { authorization: `Bearer ${managerToken}` },
+        payload: {},
+      });
+      assert.equal(forbiddenZalo.statusCode, 403);
+
+      // Admin login succeeds and can access /admin/status
+      const adminLogin = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { username: 'admin', password: 'admin-pass-123' },
+      });
+      assert.equal(adminLogin.statusCode, 200);
+      const adminToken = adminLogin.json().token as string;
+
+      const adminStatus = await app.inject({
+        method: 'GET',
+        url: '/admin/status',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      assert.equal(adminStatus.statusCode, 200);
     } finally {
       await app.close();
     }

@@ -41,6 +41,11 @@ export interface BuildAppOptions {
   orderMonitor?: OrderMonitorService;
   enableScheduler?: boolean;
   adminSecret?: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  managerSecret?: string;
+  managerUsername?: string;
+  managerPassword?: string;
   zaloBotWebhookSecret?: string;
   pancakeWebhookSecret?: string;
   pancakeShopeeOnly?: boolean;
@@ -62,6 +67,9 @@ const REDACT_PATHS = [
   'ZALO_BOT_TOKEN',
   'ZALO_BOT_WEBHOOK_SECRET',
   'ADMIN_SECRET',
+  'ADMIN_PASSWORD',
+  'MANAGER_SECRET',
+  'MANAGER_PASSWORD',
   'PANCAKE_WEBHOOK_SECRET',
   'PANCAKE_API_KEY',
   'RENDER_API_KEY',
@@ -233,6 +241,26 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.skipSignatureVerify ?? env.SHOPEE_SKIP_SIGNATURE_VERIFY;
   const adminSecret =
     options.adminSecret !== undefined ? options.adminSecret : env.ADMIN_SECRET;
+  const adminUsername =
+    options.adminUsername !== undefined
+      ? options.adminUsername
+      : env.ADMIN_USERNAME;
+  const adminPassword =
+    options.adminPassword !== undefined
+      ? options.adminPassword
+      : env.ADMIN_PASSWORD;
+  const managerSecret =
+    options.managerSecret !== undefined
+      ? options.managerSecret
+      : env.MANAGER_SECRET;
+  const managerUsername =
+    options.managerUsername !== undefined
+      ? options.managerUsername
+      : env.MANAGER_USERNAME;
+  const managerPassword =
+    options.managerPassword !== undefined
+      ? options.managerPassword
+      : env.MANAGER_PASSWORD;
   const zaloBotWebhookSecret =
     options.zaloBotWebhookSecret !== undefined
       ? options.zaloBotWebhookSecret
@@ -280,16 +308,23 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   app.register(adminRoute, {
     adminSecret: adminSecret || undefined,
+    adminUsername,
+    adminPassword: adminPassword || undefined,
+    managerSecret: managerSecret || undefined,
+    managerUsername,
+    managerPassword: managerPassword || undefined,
     zaloBotWebhookSecret: zaloBotWebhookSecret || undefined,
     storage,
     zalo,
     shopee,
+    pancake,
     woo,
     queue,
     orderMonitor,
     nodeEnv: env.NODE_ENV,
     defaultZaloGroupConfigured: Boolean(env.ZALO_BOT_CHAT_ID || env.ZALO_GROUP_ID),
     notifyStatuses,
+    orderLinkTemplate,
     skipSignatureVerify,
   });
 

@@ -5,814 +5,1400 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NotiShopee — Quản trị & Gia hạn Zalo QR</title>
+  <title>Mộc An — Quản lý Đơn hàng</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/antd@5.22.5/dist/reset.css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      corePlugins: { preflight: false },
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Montserrat', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+          },
+          colors: {
+            mocan: {
+              bg: '#FAF7F0',
+              gold: '#d69f31',
+              goldDark: '#B8801A',
+              leaf: '#38b208',
+              shopee: '#ee4d2d',
+              border: '#EAE2D2',
+            },
+          },
+        },
+      },
+    };
+  </script>
   <style>
-    :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --card-border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --primary: #3b82f6;
-      --primary-hover: #2563eb;
-      --success: #22c55e;
-      --danger: #ef4444;
-      --warn: #f59e0b;
-    }
-    * { box-sizing: border-box; }
-    body {
+    html, body, #root {
+      height: 100%;
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      padding: 24px 16px;
+      font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #FAF7F0;
+      color: #1F2937;
     }
-    .container {
-      max-width: 720px;
-      margin: 0 auto;
-      display: grid;
-      gap: 16px;
+
+    .login-bg {
+      background:
+        radial-gradient(900px 460px at 8% -6%, rgba(214, 159, 49, 0.16), transparent 60%),
+        radial-gradient(760px 440px at 94% 2%, rgba(56, 178, 8, 0.09), transparent 55%),
+        linear-gradient(180deg, #FFFDF9 0%, #FAF6EC 100%);
     }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-radius: 14px;
-      padding: 20px;
+
+    .ant-layout {
+      background: #FAF7F0 !important;
     }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 22px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
+
+    .app-sider {
+      background: #FFFFFF !important;
+      border-right: 1px solid #EAE2D2;
+      box-shadow: 4px 0 24px -18px rgba(120, 82, 18, 0.14);
+      position: sticky !important;
+      top: 0;
+      height: 100vh;
     }
-    h2 {
-      margin: 0 0 12px;
-      font-size: 16px;
-      color: #e2e8f0;
-    }
-    p.sub {
-      margin: 0;
-      color: var(--muted);
-      font-size: 14px;
-      line-height: 1.5;
-    }
-    .row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-    input[type="password"], input[type="text"], input[type="date"], select {
-      flex: 1;
-      min-width: 140px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--card-border);
-      background: #0f172a;
-      color: var(--text);
-      font-size: 14px;
-      outline: none;
-    }
-    input:focus, select:focus { border-color: var(--primary); }
-    label.field-label {
-      font-size: 12px;
-      color: var(--muted);
+
+    .app-sider .ant-layout-sider-children {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      height: 100%;
+      padding: 20px 14px 16px;
     }
-    button {
-      padding: 10px 16px;
-      border: none;
-      border-radius: 10px;
-      font-size: 14px;
+
+    .sider-menu {
+      border-inline-end: none !important;
+    }
+
+    .sider-menu .ant-menu-item {
+      border-radius: 10px !important;
       font-weight: 600;
-      cursor: pointer;
-      color: white;
-      background: var(--primary);
-      transition: background 0.15s, opacity 0.15s;
+      margin-bottom: 6px !important;
     }
-    button:hover:not(:disabled) { background: var(--primary-hover); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.secondary { background: #334155; }
-    button.secondary:hover:not(:disabled) { background: #475569; }
-    button.danger { background: #dc2626; }
-    button.danger:hover:not(:disabled) { background: #b91c1c; }
-    button.success { background: #16a34a; }
-    button.success:hover:not(:disabled) { background: #15803d; }
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-      gap: 10px;
-      margin-top: 12px;
+
+    .app-header {
+      background: rgba(255, 255, 255, 0.94) !important;
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid #EAE2D2;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 60px !important;
+      line-height: normal !important;
+      padding: 0 20px !important;
     }
-    .stat {
-      background: #0f172a;
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
-      padding: 12px;
-    }
-    .stat .label {
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-    .stat .value {
-      font-size: 16px;
-      font-weight: 700;
-    }
-    .badge {
-      display: inline-block;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 700;
-    }
-    .badge.ok { background: rgba(34,197,94,0.18); color: #4ade80; }
-    .badge.err { background: rgba(239,68,68,0.18); color: #f87171; }
-    .badge.warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
-    .qr-box {
-      margin-top: 16px;
-      text-align: center;
-      padding: 20px;
-      background: #0f172a;
-      border: 1px dashed var(--card-border);
-      border-radius: 12px;
-    }
-    .qr-box img {
-      width: 240px;
-      height: 240px;
-      background: white;
-      padding: 10px;
-      border-radius: 12px;
-      display: block;
-      margin: 0 auto 12px;
-    }
-    .alert {
-      margin-top: 12px;
-      padding: 12px 14px;
-      border-radius: 10px;
+
+    .date-native {
+      height: 36px;
+      padding: 4px 11px;
+      border-radius: 8px;
+      border: 1px solid #d9d9d9;
+      background: #fff;
+      font-family: inherit;
       font-size: 14px;
-      line-height: 1.5;
-      display: none;
+      color: #1F2937;
+      outline: none;
+      width: 100%;
+      transition: border-color 0.2s, box-shadow 0.2s;
     }
-    .alert.show { display: block; }
-    .alert.info { background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
-    .alert.ok { background: rgba(34,197,94,0.16); color: #86efac; border: 1px solid rgba(34,197,94,0.35); }
-    .alert.err { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
-    .woo-list {
-      margin-top: 12px;
-      display: grid;
-      gap: 10px;
+
+    .date-native:focus {
+      border-color: #d69f31;
+      box-shadow: 0 0 0 2px rgba(214, 159, 49, 0.16);
     }
-    .woo-item {
-      background: #0f172a;
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
-      padding: 12px 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
+
+    .mocan-card {
+      border-radius: 14px !important;
+      border: 1px solid #EAE2D2 !important;
+      box-shadow: 0 10px 28px -18px rgba(120, 82, 18, 0.14) !important;
     }
-    .woo-meta {
-      flex: 1;
-      min-width: 220px;
-      font-size: 13px;
-      line-height: 1.5;
-      color: #cbd5e1;
+
+    .stat-card {
+      border-radius: 12px !important;
+      border: 1px solid #EAE2D2 !important;
+      border-top: 3px solid #d69f31 !important;
+      background: #FFFDF8 !important;
     }
-    .woo-meta .woo-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--text);
-      margin-bottom: 2px;
+
+    .ant-table-wrapper .ant-table-thead > tr > th {
+      background: #FBF4E4 !important;
+      color: #9A6B12 !important;
+      font-size: 11.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 2px solid rgba(214, 159, 49, 0.35) !important;
     }
-    .hidden { display: none !important; }
+
+    .ant-table-wrapper .ant-table-tbody > tr:hover > td {
+      background: #FFFBF2 !important;
+    }
+
+    .btn-leaf {
+      background: #38b208 !important;
+      border-color: #38b208 !important;
+      color: #FFFFFF !important;
+    }
+    .btn-leaf:hover:not(:disabled) {
+      background: #2f9607 !important;
+      border-color: #2f9607 !important;
+    }
+
+    .btn-shopee {
+      background: #ee4d2d !important;
+      border-color: #ee4d2d !important;
+      color: #FFFFFF !important;
+    }
+    .btn-shopee:hover:not(:disabled) {
+      background: #d73d1e !important;
+      border-color: #d73d1e !important;
+    }
+
+    @media screen and (max-width: 767px) {
+      .date-native,
+      .ant-input,
+      .ant-select-selection-search-input {
+        font-size: 16px !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="card">
-      <h1>🛒 NotiShopee — Quản trị & Gia hạn Zalo QR</h1>
-      <p class="sub">
-        Quét mã QR trực tiếp trên trang này khi nick Zalo bị hết hạn phiên. Hệ thống sẽ tự động kết nối lại ngay lập tức, lưu vào Upstash Redis và cập nhật biến <code>ZALO_CREDENTIALS_B64</code> trên Render.
-      </p>
-    </div>
+  <div id="root"></div>
 
-    <div class="card">
-      <h2>1. Xác thực Quản trị (ADMIN_SECRET)</h2>
-      <div class="row">
-        <input id="secretInput" type="password" placeholder="Nhập ADMIN_SECRET..." autocomplete="off" />
-        <button id="btnCheck">Kết nối & Xem trạng thái</button>
-      </div>
-      <div id="authAlert" class="alert"></div>
-    </div>
-
-    <div id="dashboardSection" class="card hidden">
-      <h2>2. Trạng thái Hệ thống</h2>
-      <div class="stats">
-        <div class="stat">
-          <div class="label">Kết nối Zalo</div>
-          <div class="value" id="statZalo">—</div>
-        </div>
-        <div class="stat">
-          <div class="label">Bộ nhớ (Storage)</div>
-          <div class="value" id="statStorage">—</div>
-        </div>
-        <div class="stat">
-          <div class="label">Hàng đợi tin</div>
-          <div class="value" id="statQueue">0</div>
-        </div>
-        <div class="stat">
-          <div class="label">Theo dõi kẹt 24h</div>
-          <div class="value" id="statWatch">0</div>
-        </div>
-        <div class="stat">
-          <div class="label">Giao thành công (1 ngày)</div>
-          <div class="value" id="statDelivered">0</div>
-        </div>
-      </div>
-      <div class="row" style="margin-top: 14px;">
-        <button id="btnRunDigest">📊 Gửi báo cáo ngay</button>
-        <button id="btnTestZalo" class="success">Gửi tin test vào nhóm Zalo</button>
-        <button id="btnRefresh" class="secondary">Tải lại trạng thái</button>
-      </div>
-      <div id="actionAlert" class="alert"></div>
-    </div>
-
-    <div id="wooSection" class="card hidden">
-      <h2>3. Đơn hàng Website (WooCommerce) — Xác nhận chuyển khoản</h2>
-      <p class="sub" style="margin-bottom: 12px;">
-        Danh sách đơn đang <strong>Tạm giữ / Chờ thanh toán</strong> trên WordPress. Sau khi kiểm tra tài khoản ngân hàng đã nhận tiền, bấm 1 nút để chuyển sang <strong>Đang xử lý</strong>.
-      </p>
-      <div class="row" style="margin-bottom: 10px;">
-        <label class="field-label">
-          <span>Khoảng thời gian</span>
-          <select id="wooRangePreset" style="min-width: 150px;">
-            <option value="all">Tất cả</option>
-            <option value="today">Hôm nay</option>
-            <option value="3d">3 ngày qua</option>
-            <option value="7d">7 ngày qua</option>
-            <option value="30d">30 ngày qua</option>
-            <option value="custom">Tùy chọn ngày</option>
-          </select>
-        </label>
-        <label class="field-label">
-          <span>Từ ngày</span>
-          <input id="wooDateFrom" type="date" />
-        </label>
-        <label class="field-label">
-          <span>Đến ngày</span>
-          <input id="wooDateTo" type="date" />
-        </label>
-        <button id="btnLoadWoo" class="secondary" style="align-self: flex-end;">🔄 Lọc đơn chờ CK</button>
-      </div>
-      <div id="wooAlert" class="alert"></div>
-      <div id="wooOrderList" class="woo-list"></div>
-    </div>
-
-    <div id="botSection" class="card hidden">
-      <h2>4. Zalo Bot — Chọn Group nhận thông báo</h2>
-      <p class="sub" style="margin-bottom: 12px;">
-        Bot đang chạy bằng <strong>Zalo Bot API chính thức</strong>. Để lấy mã nhóm (<code>zgr-...</code>): <strong>Bước 1</strong> bấm <em>Bật Webhook</em> → <strong>Bước 2</strong> vào nhóm Zalo nhắn <code>@TênBot /id</code> → <strong>Bước 3</strong> bấm <em>Tìm Group ID</em> rồi chọn nhóm.
-      </p>
-      <div class="row" style="margin-bottom: 10px;">
-        <button id="btnSetBotWebhook" class="secondary">🔗 1. Bật Webhook nhận tin nhóm</button>
-        <button id="btnLoadBotChats">🔍 2. Tìm Group ID từ tin nhắn gần nhất</button>
-      </div>
-      <div class="row">
-        <input id="botChatIdInput" type="text" placeholder="Hoặc dán trực tiếp Group ID (VD: zgr-...)..." />
-        <button id="btnSaveBotChatId" class="success">💾 Lưu Group ID</button>
-      </div>
-      <div id="botAlert" class="alert"></div>
-      <div id="botChatList" class="woo-list"></div>
-    </div>
-
-    <div id="qrSection" class="card hidden">
-      <h2>4. Quét mã QR gia hạn phiên Zalo (Tài khoản cá nhân)</h2>
-      <p class="sub" style="margin-bottom: 12px;">
-        Bấm nút bên dưới để tạo mã QR mới, mở app Zalo trên điện thoại quét mã rồi bấm <strong>Đăng nhập</strong>.
-      </p>
-      <div class="row">
-        <button id="btnStartQr">Tạo mã QR đăng nhập Zalo</button>
-        <button id="btnCancelQr" class="danger hidden">Hủy phiên QR</button>
-      </div>
-      <div id="qrBox" class="qr-box hidden">
-        <img id="qrImg" class="hidden" alt="Zalo Login QR Code" />
-        <div id="qrStatusText" style="font-size: 14px; color: #cbd5e1;"></div>
-      </div>
-      <div id="qrAlert" class="alert"></div>
-    </div>
-  </div>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1/dayjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/antd@5.22.5/dist/antd.min.js"></script>
 
   <script>
-    const secretInput = document.getElementById('secretInput');
-    const btnCheck = document.getElementById('btnCheck');
-    const btnTestZalo = document.getElementById('btnTestZalo');
-    const btnRunDigest = document.getElementById('btnRunDigest');
-    const btnRefresh = document.getElementById('btnRefresh');
-    const btnStartQr = document.getElementById('btnStartQr');
-    const btnCancelQr = document.getElementById('btnCancelQr');
-    const btnLoadWoo = document.getElementById('btnLoadWoo');
-    const wooRangePreset = document.getElementById('wooRangePreset');
-    const wooDateFrom = document.getElementById('wooDateFrom');
-    const wooDateTo = document.getElementById('wooDateTo');
+    (function () {
+      const h = React.createElement;
+      const { useState, useEffect, useRef, useCallback } = React;
+      const {
+        ConfigProvider,
+        Layout,
+        Drawer,
+        Menu,
+        Card,
+        Row,
+        Col,
+        Statistic,
+        Button,
+        Input,
+        Select,
+        Table,
+        Tag,
+        Alert,
+        Form,
+        Space,
+        Typography,
+        Divider,
+        Grid,
+        Modal,
+        Tooltip,
+        message,
+      } = antd;
 
-    const dashboardSection = document.getElementById('dashboardSection');
-    const wooSection = document.getElementById('wooSection');
-    const wooOrderList = document.getElementById('wooOrderList');
-    const botSection = document.getElementById('botSection');
-    const btnSetBotWebhook = document.getElementById('btnSetBotWebhook');
-    const btnLoadBotChats = document.getElementById('btnLoadBotChats');
-    const botChatIdInput = document.getElementById('botChatIdInput');
-    const btnSaveBotChatId = document.getElementById('btnSaveBotChatId');
-    const botChatList = document.getElementById('botChatList');
-    const qrSection = document.getElementById('qrSection');
-    const qrBox = document.getElementById('qrBox');
-    const qrImg = document.getElementById('qrImg');
-    const qrStatusText = document.getElementById('qrStatusText');
+      const { Sider, Header, Content } = Layout;
+      const { Title, Text } = Typography;
+      const TOKEN_KEY = 'noti_auth_token';
+      const LOGO_URL = 'https://matonglenmen.vn/wp-content/uploads/2026/11/logo-moc-an-e1793869201898-300x151.png';
 
-    let pollTimer = null;
-
-    function getSecret() {
-      return secretInput.value.trim();
-    }
-
-    function showAlert(id, type, text) {
-      const el = document.getElementById(id);
-      if (!text) {
-        el.className = 'alert';
-        el.textContent = '';
-        return;
+      function formatVnd(amount) {
+        const n = Math.round(Number(amount) || 0);
+        return n.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.') + 'đ';
       }
-      el.className = 'alert show ' + type;
-      el.textContent = text;
-    }
 
-    async function apiFetch(path, options = {}) {
-      const secret = getSecret();
-      const headers = Object.assign(
-        { 'x-admin-secret': secret },
-        options.body ? { 'content-type': 'application/json' } : {},
-        options.headers || {}
-      );
-      const res = await fetch(path, Object.assign({}, options, { headers }));
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.message || ('HTTP ' + res.status));
-      }
-      return data;
-    }
-
-    async function loadStatus() {
-      const secret = getSecret();
-      if (!secret) {
-        showAlert('authAlert', 'err', 'Vui lòng nhập ADMIN_SECRET trước.');
-        return false;
-      }
-      try {
-        const data = await apiFetch('/admin/status');
-        sessionStorage.setItem('noti_admin_secret', secret);
-        showAlert('authAlert', 'ok', 'Xác thực thành công!');
-        dashboardSection.classList.remove('hidden');
-        wooSection.classList.remove('hidden');
-
-        const isBotMode = data.zalo?.mode === 'bot';
-        if (isBotMode) {
-          botSection.classList.remove('hidden');
-          qrSection.classList.add('hidden');
-          if (data.zalo?.activeChatId && !botChatIdInput.value) {
-            botChatIdInput.value = data.zalo.activeChatId;
-          }
-          void loadBotChats(true);
+      function formatDateTimeVn(input) {
+        if (!input) return '—';
+        let parsed;
+        if (typeof input === 'number') {
+          parsed = new Date(input);
         } else {
-          botSection.classList.add('hidden');
-          qrSection.classList.remove('hidden');
+          const hasTz = /(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(input);
+          parsed = new Date(hasTz ? input : input + 'Z');
+        }
+        if (Number.isNaN(parsed.getTime())) return String(input);
+        return new Intl.DateTimeFormat('vi-VN', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+          hour: '2-digit',
+          minute: '2-digit',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour12: false,
+        }).format(parsed);
+      }
+
+      function formatDateInputVn(dateObj) {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(dateObj);
+        const get = (t) => parts.find((p) => p.type === t)?.value || '01';
+        return get('year') + '-' + get('month') + '-' + get('day');
+      }
+
+      function computeDateRange(preset) {
+        if (preset === 'all') return { from: '', to: '' };
+        const now = new Date();
+        const daysMap = { today: 0, '3d': 2, '7d': 6, '14d': 13, '30d': 29 };
+        const offsetDays = daysMap[preset] ?? 6;
+        const from = new Date(now.getTime() - offsetDays * 24 * 60 * 60 * 1000);
+        return { from: formatDateInputVn(from), to: formatDateInputVn(now) };
+      }
+
+      function getShopeeStatusTag(status) {
+        switch (status) {
+          case 'READY_TO_SHIP': return { label: 'Chờ xác nhận', color: 'gold' };
+          case 'PROCESSED': return { label: 'Chuẩn bị hàng', color: 'blue' };
+          case 'SHIPPED': return { label: 'Đang giao hàng', color: 'volcano' };
+          case 'TO_CONFIRM_RECEIVE': return { label: 'Đã giao tới khách', color: 'green' };
+          case 'COMPLETED': return { label: 'Hoàn thành', color: 'green' };
+          case 'CANCELLED':
+          case 'IN_CANCEL': return { label: 'Đã hủy', color: 'red' };
+          case 'TO_RETURN': return { label: 'Trả hàng / Hoàn', color: 'red' };
+          default: return { label: status || 'Khác', color: 'default' };
+        }
+      }
+
+      function BrandLogo(props) {
+        const [imgFailed, setImgFailed] = useState(false);
+        return h('div', { className: 'flex items-center gap-3' },
+          h('div', {
+            className: (props.compact ? 'w-11 h-11' : 'w-12 h-12') + ' rounded-xl bg-white border border-amber-400/40 flex items-center justify-center p-1 shrink-0 overflow-hidden shadow-sm',
+          },
+            imgFailed
+              ? h('span', { className: 'font-extrabold text-amber-600 text-base' }, 'MA')
+              : h('img', { src: LOGO_URL, alt: 'Mộc An', className: 'w-full h-full object-contain', onError: () => setImgFailed(true) })
+          ),
+          h('div', { className: 'min-w-0' },
+            h('div', { className: (props.compact ? 'text-base' : 'text-lg') + ' font-extrabold text-gray-800 leading-tight truncate' },
+              'Quản lý ', h('span', { className: 'text-mocan-gold' }, 'đơn hàng')
+            ),
+            h('div', { className: 'text-[10.5px] font-bold tracking-wider uppercase text-mocan-leaf mt-0.5 truncate' }, props.subtitle || 'Mật Ong Lên Men Mộc An')
+          )
+        );
+      }
+
+      function App() {
+        const screens = Grid.useBreakpoint();
+        const isDesktop = Boolean(screens.lg);
+        const [drawerOpen, setDrawerOpen] = useState(false);
+        const tableBoxRef = useRef(null);
+        const [tableScrollY, setTableScrollY] = useState(360);
+
+        const [user, setUser] = useState(null);
+        const [authChecked, setAuthChecked] = useState(false);
+        const [loginLoading, setLoginLoading] = useState(false);
+        const [loginError, setLoginError] = useState('');
+        const [activeTab, setActiveTab] = useState('shopee');
+        const [clockText, setClockText] = useState('');
+
+        // Admin status & Zalo state
+        const [statusData, setStatusData] = useState(null);
+        const [statusLoading, setStatusLoading] = useState(false);
+        const [digestLoading, setDigestLoading] = useState(false);
+        const [testZaloLoading, setTestZaloLoading] = useState(false);
+        const [actionBanner, setActionBanner] = useState(null);
+
+        // Zalo Bot state
+        const [botChats, setBotChats] = useState([]);
+        const [botActiveChatId, setBotActiveChatId] = useState('');
+        const [botChatInput, setBotChatInput] = useState('');
+        const [botLoading, setBotLoading] = useState(false);
+        const [webhookLoading, setWebhookLoading] = useState(false);
+        const [saveChatLoading, setSaveChatLoading] = useState(false);
+        const [botBanner, setBotBanner] = useState(null);
+
+        // Personal Zalo QR fallback state
+        const [qrState, setQrState] = useState(null);
+        const [qrBanner, setQrBanner] = useState(null);
+        const qrTimerRef = useRef(null);
+
+        // Shopee orders state (loads on button click only)
+        const initialShopeeRange = computeDateRange('7d');
+        const [shopeePreset, setShopeePreset] = useState('7d');
+        const [shopeeFrom, setShopeeFrom] = useState(initialShopeeRange.from);
+        const [shopeeTo, setShopeeTo] = useState(initialShopeeRange.to);
+        const [shopeeStatus, setShopeeStatus] = useState('all');
+        const [shopeeOrders, setShopeeOrders] = useState([]);
+        const [shopeeLoaded, setShopeeLoaded] = useState(false);
+        const [shopeeLoading, setShopeeLoading] = useState(false);
+        const [shopeeBanner, setShopeeBanner] = useState({
+          type: 'info',
+          text: 'Chọn khoảng thời gian và trạng thái rồi bấm "Lọc đơn Shopee" để tải danh sách đơn hàng.',
+        });
+
+        // WordPress orders state (loads on button click only)
+        const [wooPreset, setWooPreset] = useState('all');
+        const [wooFrom, setWooFrom] = useState('');
+        const [wooTo, setWooTo] = useState('');
+        const [wooOrders, setWooOrders] = useState([]);
+        const [wooLoaded, setWooLoaded] = useState(false);
+        const [wooLoading, setWooLoading] = useState(false);
+        const [wooUpdatingId, setWooUpdatingId] = useState(null);
+        const [wooBanner, setWooBanner] = useState({
+          type: 'info',
+          text: 'Chọn khoảng thời gian rồi bấm "Lọc đơn chờ CK" để tải danh sách đơn hàng từ WordPress.',
+        });
+
+        const stopQrPolling = useCallback(() => {
+          if (qrTimerRef.current) {
+            clearInterval(qrTimerRef.current);
+            qrTimerRef.current = null;
+          }
+        }, []);
+
+        const handleLogout = useCallback((notice) => {
+          stopQrPolling();
+          sessionStorage.removeItem(TOKEN_KEY);
+          setDrawerOpen(false);
+          setUser(null);
+          setStatusData(null);
+          setShopeeOrders([]);
+          setShopeeLoaded(false);
+          setWooOrders([]);
+          setWooLoaded(false);
+          if (notice) setLoginError(notice);
+        }, [stopQrPolling]);
+
+        const apiFetch = useCallback(async (path, options = {}) => {
+          const token = sessionStorage.getItem(TOKEN_KEY) || '';
+          const headers = Object.assign(
+            token ? { authorization: 'Bearer ' + token } : {},
+            options.body ? { 'content-type': 'application/json' } : {},
+            options.headers || {}
+          );
+          const res = await fetch(path, Object.assign({}, options, { headers }));
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 401 && path !== '/auth/login') {
+            handleLogout('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+            throw new Error(data.message || 'Unauthorized');
+          }
+          if (!res.ok) {
+            throw new Error(data.message || ('HTTP ' + res.status));
+          }
+          return data;
+        }, [handleLogout]);
+
+        const loadBotChats = useCallback(async (silent = false) => {
+          setBotLoading(true);
+          if (!silent) setBotBanner({ type: 'info', text: 'Đang tìm các nhóm đã nhắn tin với Zalo Bot...' });
+          try {
+            const data = await apiFetch('/admin/zalo/bot/chats');
+            const active = data.activeChatId || '';
+            setBotActiveChatId(active);
+            if (active) setBotChatInput((prev) => prev || active);
+            const list = data.chats || [];
+            setBotChats(list);
+            if (!silent) {
+              if (list.length > 0) {
+                setBotBanner({ type: 'success', text: 'Tìm thấy ' + list.length + ' nhóm/hội thoại gần nhất. Bấm "Chọn nhóm này" để kích hoạt.' });
+              } else {
+                setBotBanner({ type: 'info', text: 'Chưa thấy tin nhắn nào gửi tới bot. Hãy bấm "Bật Webhook nhận tin nhóm", sau đó nhắn "@TênBot /id" trong nhóm Zalo rồi tìm lại.' });
+              }
+            }
+          } catch (err) {
+            if (!silent) setBotBanner({ type: 'error', text: err.message });
+          } finally {
+            setBotLoading(false);
+          }
+        }, [apiFetch]);
+
+        const loadAdminStatus = useCallback(async () => {
+          setStatusLoading(true);
+          try {
+            const data = await apiFetch('/admin/status');
+            setStatusData(data);
+            if (data.zalo?.mode === 'bot') {
+              if (data.zalo?.activeChatId) {
+                setBotActiveChatId(data.zalo.activeChatId);
+                setBotChatInput((prev) => prev || data.zalo.activeChatId);
+              }
+              void loadBotChats(true);
+            }
+          } catch (err) {
+            setActionBanner({ type: 'error', text: 'Không tải được trạng thái hệ thống: ' + err.message });
+          } finally {
+            setStatusLoading(false);
+          }
+        }, [apiFetch, loadBotChats]);
+
+        useEffect(() => {
+          const tick = () => {
+            setClockText(new Intl.DateTimeFormat('vi-VN', {
+              timeZone: 'Asia/Ho_Chi_Minh',
+              weekday: 'short',
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: false,
+            }).format(new Date()));
+          };
+          tick();
+          const id = setInterval(tick, 30000);
+          return () => clearInterval(id);
+        }, []);
+
+        useEffect(() => {
+          const saved = sessionStorage.getItem(TOKEN_KEY);
+          if (!saved) {
+            setAuthChecked(true);
+            return;
+          }
+          apiFetch('/auth/me')
+            .then((res) => {
+              if (res.user) {
+                setUser(res.user);
+                setActiveTab('shopee');
+                if (res.user.role === 'admin') void loadAdminStatus();
+              }
+            })
+            .catch(() => {})
+            .finally(() => setAuthChecked(true));
+        }, [apiFetch, loadAdminStatus]);
+
+        useEffect(() => {
+          const el = tableBoxRef.current;
+          if (!el) return;
+          const measure = () => {
+            const rect = el.getBoundingClientRect();
+            const nextY = Math.max(150, Math.floor(rect.height - 112));
+            setTableScrollY(nextY);
+          };
+          measure();
+          if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(measure);
+            ro.observe(el);
+            return () => ro.disconnect();
+          }
+          window.addEventListener('resize', measure);
+          return () => window.removeEventListener('resize', measure);
+        }, [user, activeTab, shopeeLoaded, wooLoaded, shopeeBanner, wooBanner]);
+
+        const onLoginFinish = async (values) => {
+          setLoginLoading(true);
+          setLoginError('');
+          try {
+            const res = await apiFetch('/auth/login', {
+              method: 'POST',
+              body: JSON.stringify({
+                username: String(values.username || '').trim(),
+                password: String(values.password || ''),
+              }),
+            });
+            sessionStorage.setItem(TOKEN_KEY, res.token);
+            setUser(res.user);
+            setActiveTab('shopee');
+            message.success('Đăng nhập thành công');
+            if (res.user.role === 'admin') {
+              void loadAdminStatus();
+            }
+          } catch (err) {
+            setLoginError(err.message || 'Đăng nhập thất bại');
+          } finally {
+            setLoginLoading(false);
+          }
+        };
+
+        const handleRunDigest = async () => {
+          setDigestLoading(true);
+          setActionBanner({ type: 'info', text: 'Đang tổng hợp và gửi báo cáo vào nhóm Zalo...' });
+          try {
+            const res = await apiFetch('/admin/orders/run-digest', {
+              method: 'POST',
+              body: JSON.stringify({ force: true, waitForDelivery: true }),
+            });
+            const d = res.digest || {};
+            const syncNote = d.pancakeSync?.error
+              ? ' | Lỗi Pancake API: ' + d.pancakeSync.error
+              : d.pancakeSync?.configured
+                ? ' | Pancake API: ' + d.pancakeSync.fetchedCount + ' đơn'
+                : '';
+            const wooNote = d.wooSync?.error ? ' | Lỗi WooCommerce API: ' + d.wooSync.error : '';
+            setActionBanner({
+              type: d.pancakeSync?.error || d.wooSync?.error ? 'warning' : 'success',
+              text: 'Đã gửi báo cáo vào nhóm Zalo (Shopee giao 1 ngày: ' + (d.deliveredCount ?? 0) + ', Shopee trì hoãn >24h: ' + (d.stuckCount ?? 0) + ', WordPress đang xử lý 1 ngày: ' + (d.wooProcessingCount ?? 0) + ')' + syncNote + wooNote,
+            });
+            void loadAdminStatus();
+          } catch (err) {
+            setActionBanner({ type: 'error', text: 'Gửi báo cáo thất bại: ' + err.message });
+          } finally {
+            setDigestLoading(false);
+          }
+        };
+
+        const handleTestZalo = async () => {
+          setTestZaloLoading(true);
+          setActionBanner({ type: 'info', text: 'Đang gửi tin nhắn thử nghiệm vào nhóm Zalo...' });
+          try {
+            const res = await apiFetch('/admin/zalo/test', { method: 'POST', body: '{}' });
+            setActionBanner({ type: 'success', text: 'Đã gửi tin nhắn test thành công (msgId: ' + (res.msgId || 'ok') + ').' });
+          } catch (err) {
+            setActionBanner({ type: 'error', text: 'Gửi test thất bại: ' + err.message });
+          } finally {
+            setTestZaloLoading(false);
+          }
+        };
+
+        const handleSetBotWebhook = async () => {
+          setWebhookLoading(true);
+          setBotBanner({ type: 'info', text: 'Đang đăng ký Webhook với Zalo Bot API...' });
+          try {
+            const res = await apiFetch('/admin/zalo/bot/webhook', { method: 'POST', body: '{}' });
+            setBotBanner({ type: 'success', text: res.message || 'Đã bật Webhook Zalo Bot thành công.' });
+          } catch (err) {
+            setBotBanner({ type: 'error', text: err.message });
+          } finally {
+            setWebhookLoading(false);
+          }
+        };
+
+        const handleSaveBotChatId = async (chatIdToSave) => {
+          const trimmed = String(chatIdToSave || '').trim();
+          if (!trimmed) {
+            setBotBanner({ type: 'error', text: 'Vui lòng nhập hoặc chọn Group ID (VD: zgr-...).' });
+            return;
+          }
+          setSaveChatLoading(true);
+          setBotBanner({ type: 'info', text: 'Đang lưu Group ID ' + trimmed + '...' });
+          try {
+            const res = await apiFetch('/admin/zalo/bot/chat-id', {
+              method: 'POST',
+              body: JSON.stringify({ chatId: trimmed }),
+            });
+            setBotActiveChatId(trimmed);
+            setBotChatInput(trimmed);
+            setBotBanner({ type: 'success', text: res.message || ('Đã lưu Group ID ' + trimmed) });
+            await loadBotChats(true);
+          } catch (err) {
+            setBotBanner({ type: 'error', text: err.message });
+          } finally {
+            setSaveChatLoading(false);
+          }
+        };
+
+        const handleStartQr = async () => {
+          setQrBanner(null);
+          try {
+            const res = await apiFetch('/admin/zalo/qr/start', { method: 'POST', body: '{}' });
+            setQrState(res.qr);
+            stopQrPolling();
+            qrTimerRef.current = setInterval(async () => {
+              try {
+                const st = await apiFetch('/admin/zalo/qr/status');
+                setQrState(st.qr);
+                if (!st.qr || ['idle', 'success', 'expired', 'declined', 'error'].includes(st.qr.state)) {
+                  stopQrPolling();
+                  if (st.qr?.state === 'success') {
+                    setQrBanner({ type: 'success', text: 'Gia hạn Zalo thành công (UID: ' + (st.qr.uid || 'OK') + '). ' + (st.qr.renderEnvSyncMessage || '') });
+                    void loadAdminStatus();
+                  } else if (st.qr && st.qr.state !== 'idle') {
+                    setQrBanner({ type: 'error', text: st.qr.errorMessage || 'Đăng nhập QR thất bại.' });
+                  }
+                }
+              } catch (pollErr) {
+                stopQrPolling();
+                setQrBanner({ type: 'error', text: pollErr.message });
+              }
+            }, 1500);
+          } catch (err) {
+            setQrBanner({ type: 'error', text: err.message });
+          }
+        };
+
+        const handleCancelQr = async () => {
+          stopQrPolling();
+          try {
+            const res = await apiFetch('/admin/zalo/qr/cancel', { method: 'POST', body: '{}' });
+            setQrState(res.qr);
+            setQrBanner({ type: 'info', text: 'Đã hủy phiên quét mã QR.' });
+          } catch (err) {
+            setQrBanner({ type: 'error', text: err.message });
+          }
+        };
+
+        const handleLoadShopee = async () => {
+          setShopeeLoading(true);
+          setShopeeBanner({ type: 'info', text: 'Đang tải danh sách đơn hàng Shopee...' });
+          try {
+            const params = new URLSearchParams();
+            if (shopeeFrom) params.set('after', new Date(shopeeFrom + 'T00:00:00+07:00').toISOString());
+            if (shopeeTo) params.set('before', new Date(shopeeTo + 'T23:59:59+07:00').toISOString());
+            if (shopeeStatus && shopeeStatus !== 'all') params.set('status', shopeeStatus);
+
+            const data = await apiFetch('/admin/shopee/orders?' + params.toString());
+            setShopeeLoaded(true);
+            if (!data.configured) {
+              setShopeeOrders([]);
+              setShopeeBanner({ type: 'warning', text: 'Chưa cấu hình PANCAKE_API_KEY / PANCAKE_SHOP_ID trên server.' });
+              return;
+            }
+            const list = data.orders || [];
+            setShopeeOrders(list);
+            setShopeeBanner({ type: 'success', text: 'Tìm thấy ' + list.length + ' đơn hàng Shopee trong khoảng thời gian đã chọn.' });
+          } catch (err) {
+            setShopeeBanner({ type: 'error', text: 'Không tải được đơn Shopee: ' + err.message });
+          } finally {
+            setShopeeLoading(false);
+          }
+        };
+
+        const handleLoadWoo = async (keepBanner = false) => {
+          setWooLoading(true);
+          if (!keepBanner) setWooBanner({ type: 'info', text: 'Đang tải danh sách đơn chờ chuyển khoản từ WordPress...' });
+          try {
+            const params = new URLSearchParams({ status: 'on-hold,pending' });
+            if (wooFrom) params.set('after', new Date(wooFrom + 'T00:00:00+07:00').toISOString());
+            if (wooTo) params.set('before', new Date(wooTo + 'T23:59:59+07:00').toISOString());
+
+            const data = await apiFetch('/admin/woo/orders?' + params.toString());
+            setWooLoaded(true);
+            if (!data.configured) {
+              setWooOrders([]);
+              setWooBanner({ type: 'warning', text: 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên server.' });
+              return;
+            }
+            const list = data.orders || [];
+            setWooOrders(list);
+            if (!keepBanner) {
+              setWooBanner({ type: 'success', text: 'Tìm thấy ' + list.length + ' đơn WordPress đang chờ xác nhận chuyển khoản.' });
+            }
+          } catch (err) {
+            setWooBanner({ type: 'error', text: 'Không tải được đơn WordPress: ' + err.message });
+          } finally {
+            setWooLoading(false);
+          }
+        };
+
+        const handleMarkWooProcessing = async (orderId) => {
+          setWooUpdatingId(orderId);
+          setWooBanner({ type: 'info', text: 'Đang chuyển đơn #' + orderId + ' sang trạng thái Đang xử lý...' });
+          try {
+            const res = await apiFetch('/admin/woo/orders/' + encodeURIComponent(orderId) + '/status', {
+              method: 'POST',
+              body: JSON.stringify({ status: 'processing' }),
+            });
+            setWooBanner({ type: 'success', text: res.message || ('Đã chuyển đơn #' + orderId + ' sang Đang xử lý.') });
+            message.success('Đã cập nhật đơn #' + orderId);
+            await handleLoadWoo(true);
+          } catch (err) {
+            setWooBanner({ type: 'error', text: 'Lỗi cập nhật đơn #' + orderId + ': ' + err.message });
+          } finally {
+            setWooUpdatingId(null);
+          }
+        };
+
+        const shopeeColumns = [
+          {
+            title: 'Mã đơn',
+            dataIndex: 'orderSn',
+            key: 'orderSn',
+            width: 175,
+            fixed: isDesktop ? 'left' : undefined,
+            render: (val) => h('strong', { className: 'whitespace-nowrap' }, '#' + val),
+          },
+          {
+            title: 'Ngày tạo',
+            dataIndex: 'createdAtMs',
+            key: 'createdAtMs',
+            width: 150,
+            render: (val) => h('span', { className: 'whitespace-nowrap tabular-nums' }, formatDateTimeVn(val)),
+          },
+          {
+            title: 'Khách hàng',
+            dataIndex: 'buyerUsername',
+            key: 'buyerUsername',
+            width: 185,
+            render: (val, rec) => h('div', null,
+              h('div', { className: 'font-semibold text-gray-800' }, val || 'Khách Shopee'),
+              rec.note ? h('div', { className: 'text-xs text-gray-500 mt-0.5' }, 'Ghi chú: ' + rec.note) : null
+            ),
+          },
+          {
+            title: 'Sản phẩm',
+            dataIndex: 'items',
+            key: 'items',
+            width: 280,
+            render: (items) => {
+              if (!items || !items.length) return '—';
+              const text = items
+                .slice(0, 3)
+                .map((i) => i.name + (i.modelName ? ' (' + i.modelName + ')' : '') + ' ×' + i.quantity)
+                .join('; ');
+              return text + (items.length > 3 ? ' (+' + (items.length - 3) + ' SP)' : '');
+            },
+          },
+          {
+            title: 'Tổng tiền',
+            dataIndex: 'totalAmount',
+            key: 'totalAmount',
+            width: 130,
+            align: 'right',
+            render: (val) => h('strong', { className: 'text-mocan-goldDark whitespace-nowrap tabular-nums' }, formatVnd(val)),
+          },
+          {
+            title: 'Vận chuyển',
+            dataIndex: 'carrier',
+            key: 'carrier',
+            width: 175,
+            render: (val, rec) => h('div', null,
+              h('div', null, val || 'Chưa cập nhật'),
+              rec.trackingNumber ? h('div', { className: 'text-xs text-gray-500' }, rec.trackingNumber) : null
+            ),
+          },
+          {
+            title: 'Trạng thái',
+            dataIndex: 'status',
+            key: 'status',
+            width: 150,
+            render: (val) => {
+              const t = getShopeeStatusTag(val);
+              return h(Tag, { color: t.color, style: { margin: 0, fontWeight: 600 } }, t.label);
+            },
+          },
+          {
+            title: 'Thao tác',
+            key: 'action',
+            width: 120,
+            fixed: isDesktop ? 'right' : undefined,
+            render: (_, rec) => rec.orderUrl
+              ? h(Button, {
+                  size: 'small',
+                  href: rec.orderUrl,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                }, 'Mở Shopee')
+              : '—',
+          },
+        ];
+
+        const wooColumns = [
+          {
+            title: 'Mã đơn',
+            dataIndex: 'number',
+            key: 'number',
+            width: 110,
+            fixed: isDesktop ? 'left' : undefined,
+            render: (val) => h('strong', { className: 'whitespace-nowrap' }, '#' + val),
+          },
+          {
+            title: 'Ngày tạo',
+            key: 'created',
+            width: 150,
+            render: (_, rec) => h('span', { className: 'whitespace-nowrap tabular-nums' }, formatDateTimeVn(rec.dateCreatedGmt || rec.dateCreated)),
+          },
+          {
+            title: 'Khách hàng',
+            dataIndex: 'customerName',
+            key: 'customerName',
+            width: 185,
+            render: (val, rec) => h('div', null,
+              h('div', { className: 'font-semibold text-gray-800' }, val || 'Khách hàng'),
+              rec.customerPhone ? h('div', { className: 'text-xs text-gray-500' }, rec.customerPhone) : null
+            ),
+          },
+          {
+            title: 'Sản phẩm',
+            dataIndex: 'items',
+            key: 'items',
+            width: 280,
+            render: (items) => {
+              if (!items || !items.length) return '—';
+              const text = items.slice(0, 3).map((i) => i.name + ' ×' + i.quantity).join('; ');
+              return text + (items.length > 3 ? ' (+' + (items.length - 3) + ' SP)' : '');
+            },
+          },
+          {
+            title: 'Tổng tiền',
+            dataIndex: 'total',
+            key: 'total',
+            width: 130,
+            align: 'right',
+            render: (val) => h('strong', { className: 'text-mocan-goldDark whitespace-nowrap tabular-nums' }, formatVnd(val)),
+          },
+          {
+            title: 'Thanh toán',
+            dataIndex: 'paymentMethodTitle',
+            key: 'paymentMethodTitle',
+            width: 175,
+            render: (val) => val || 'Chuyển khoản',
+          },
+          {
+            title: 'Trạng thái',
+            dataIndex: 'status',
+            key: 'status',
+            width: 145,
+            render: (val) => h(Tag, { color: 'gold', style: { margin: 0, fontWeight: 600 } }, val === 'on-hold' ? 'Tạm giữ (Chờ CK)' : val),
+          },
+          {
+            title: 'Thao tác',
+            key: 'action',
+            width: 140,
+            fixed: isDesktop ? 'right' : undefined,
+            render: (_, rec) => h(Button, {
+              size: 'small',
+              type: 'primary',
+              className: 'btn-leaf',
+              loading: wooUpdatingId === rec.id,
+              onClick: () => {
+                Modal.confirm({
+                  title: 'Xác nhận đã nhận tiền',
+                  centered: true,
+                  content: 'Xác nhận đã nhận đủ ' + formatVnd(rec.total) + ' từ khách ' + (rec.customerName || 'Khách hàng') + ' cho đơn #' + rec.number + ' và chuyển trạng thái sang "Đang xử lý"?',
+                  okText: 'Xác nhận',
+                  cancelText: 'Hủy',
+                  okButtonProps: { className: 'btn-leaf' },
+                  onOk: () => handleMarkWooProcessing(rec.id),
+                });
+              },
+            }, 'Đã nhận tiền'),
+          },
+        ];
+
+        const botChatColumns = [
+          {
+            title: 'Group / Chat ID',
+            dataIndex: 'chatId',
+            key: 'chatId',
+            render: (val) => h('strong', { className: 'whitespace-nowrap' }, val),
+          },
+          {
+            title: 'Loại',
+            dataIndex: 'chatType',
+            key: 'chatType',
+            width: 135,
+            render: (val, rec) => h(Tag, { color: botActiveChatId === rec.chatId ? 'green' : 'gold', style: { margin: 0 } }, (val || 'CHAT') + (botActiveChatId === rec.chatId ? ' • Đang chọn' : '')),
+          },
+          {
+            title: 'Tin nhắn gần nhất',
+            key: 'last',
+            render: (_, rec) => (rec.lastSender || 'Thành viên') + (rec.lastText ? ' — "' + rec.lastText + '"' : ''),
+          },
+          {
+            title: 'Thao tác',
+            key: 'select',
+            width: 165,
+            render: (_, rec) => h(Button, {
+              size: 'small',
+              type: botActiveChatId === rec.chatId ? 'default' : 'primary',
+              className: botActiveChatId === rec.chatId ? undefined : 'btn-leaf',
+              disabled: botActiveChatId === rec.chatId,
+              loading: saveChatLoading,
+              onClick: () => void handleSaveBotChatId(rec.chatId),
+            }, botActiveChatId === rec.chatId ? 'Đang dùng nhóm này' : 'Chọn nhóm này'),
+          },
+        ];
+
+        const themeConfig = {
+          token: {
+            colorPrimary: '#d69f31',
+            colorSuccess: '#38b208',
+            colorWarning: '#dd9933',
+            colorError: '#ec162c',
+            colorBgLayout: '#FAF7F0',
+            colorBgContainer: '#FFFFFF',
+            colorBorderSecondary: '#EAE2D2',
+            borderRadius: 8,
+            fontFamily: "'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          },
+          components: {
+            Button: { fontWeight: 600 },
+            Menu: {
+              itemSelectedBg: '#FDF4E1',
+              itemSelectedColor: '#B8801A',
+              itemHoverBg: '#F6F1E5',
+            },
+          },
+        };
+
+        if (!authChecked) {
+          return h(ConfigProvider, { theme: themeConfig },
+            h('div', { className: 'login-bg min-h-screen flex items-center justify-center p-4' },
+              h(Text, { type: 'secondary' }, 'Đang tải phiên làm việc...')
+            )
+          );
         }
 
-        const statZalo = document.getElementById('statZalo');
-        const modeLabel = isBotMode
-          ? (data.zalo?.botInfo?.name ? 'Bot: ' + data.zalo.botInfo.name : 'Zalo Bot')
+        if (!user) {
+          return h(ConfigProvider, { theme: themeConfig },
+            h('div', { className: 'login-bg min-h-screen flex items-center justify-center px-4 py-8' },
+              h(Card, { className: 'w-full max-w-md rounded-2xl border border-amber-400/40 shadow-xl overflow-hidden', bordered: false },
+                h('div', { className: 'h-1 -mx-6 -mt-6 mb-5 bg-gradient-to-r from-[#d69f31] via-[#dd9933] to-[#38b208]' }),
+                h(BrandLogo, { subtitle: 'Mật Ong Lên Men Mộc An' }),
+                h(Divider, { className: 'my-4' }),
+                h(Form, { layout: 'vertical', onFinish: onLoginFinish, requiredMark: false },
+                  h(Form.Item, {
+                    label: 'Tên đăng nhập',
+                    name: 'username',
+                    rules: [{ required: true, message: 'Vui lòng nhập tên đăng nhập' }],
+                  }, h(Input, { size: 'large', placeholder: 'admin hoặc manager', autoComplete: 'username' })),
+                  h(Form.Item, {
+                    label: 'Mật khẩu',
+                    name: 'password',
+                    rules: [{ required: true, message: 'Vui lòng nhập mật khẩu' }],
+                  }, h(Input.Password, { size: 'large', placeholder: 'Nhập mật khẩu truy cập...', autoComplete: 'current-password' })),
+                  loginError ? h(Alert, { type: 'error', showIcon: true, message: loginError, className: 'mb-4' }) : null,
+                  h(Button, {
+                    type: 'primary',
+                    htmlType: 'submit',
+                    size: 'large',
+                    block: true,
+                    loading: loginLoading,
+                  }, 'Đăng nhập')
+                ),
+                h('div', { className: 'mt-4 pt-3.5 border-t border-mocan-border flex items-center justify-between text-xs text-gray-500' },
+                  h('span', null, 'Phân quyền Admin & Manager'),
+                  h('span', { className: 'text-mocan-goldDark font-bold' }, 'matonglenmen.vn')
+                )
+              )
+            )
+          );
+        }
+
+        const isAdmin = user.role === 'admin';
+        const menuItems = [
+          { key: 'shopee', label: 'Đơn hàng Shopee' },
+          { key: 'wordpress', label: 'Đơn hàng WordPress' },
+        ];
+
+        const sectionTitleMap = {
+          settings: 'MỘC AN • THIẾT LẬP HỆ THỐNG',
+          shopee: 'MỘC AN • ĐƠN HÀNG SHOPEE',
+          wordpress: 'MỘC AN • ĐƠN HÀNG WORDPRESS',
+        };
+
+        const isBotMode = statusData?.zalo?.mode === 'bot';
+        const zaloModeLabel = isBotMode
+          ? (statusData?.zalo?.botInfo?.name || 'Zalo Bot')
           : 'Cá nhân';
-        statZalo.innerHTML = '';
-        const zaloBadge = document.createElement('span');
-        zaloBadge.className = data.zalo?.connected ? 'badge ok' : 'badge err';
-        zaloBadge.textContent = (data.zalo?.connected ? 'Đã kết nối' : 'Mất kết nối') + ' (' + modeLabel + ')';
-        statZalo.appendChild(zaloBadge);
-        document.getElementById('statStorage').textContent = (data.storageMode || '—').toUpperCase();
-        document.getElementById('statQueue').textContent = String(data.queue?.length ?? 0);
-        document.getElementById('statWatch').textContent = String(data.monitor?.watchingProcessedCount ?? 0);
-        document.getElementById('statDelivered').textContent = String(data.monitor?.pendingDeliveredCount ?? 0);
-        if (data.woo?.configured) {
-          if (!wooOrderList.children.length) {
-            showAlert('wooAlert', 'info', 'Chọn khoảng thời gian rồi bấm "🔄 Lọc đơn chờ CK" để tải danh sách đơn từ WordPress.');
-          }
-        } else {
-          wooOrderList.innerHTML = '';
-          showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
-        }
-        return true;
-      } catch (err) {
-        showAlert('authAlert', 'err', 'Lỗi xác thực: ' + err.message);
-        dashboardSection.classList.add('hidden');
-        wooSection.classList.add('hidden');
-        botSection.classList.add('hidden');
-        qrSection.classList.add('hidden');
-        return false;
-      }
-    }
 
-    function formatVndClient(amount) {
-      const n = Math.round(Number(amount) || 0);
-      return n.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.') + 'đ';
-    }
+        const openSettingsTab = () => {
+          setActiveTab('settings');
+          setDrawerOpen(false);
+          void loadAdminStatus();
+        };
 
-    function formatOrderDateVn(order) {
-      const raw = order.dateCreatedGmt || order.dateCreated;
-      if (!raw) return 'Không rõ thời gian';
-      const hasTz = /(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(raw);
-      const parsed = new Date(hasTz ? raw : raw + 'Z');
-      if (Number.isNaN(parsed.getTime())) return raw;
-      return new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit',
-        minute: '2-digit',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour12: false,
-      }).format(parsed);
-    }
-
-    function formatDateInputVn(dateObj) {
-      const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).formatToParts(dateObj);
-      const get = (t) => parts.find((p) => p.type === t)?.value || '01';
-      return get('year') + '-' + get('month') + '-' + get('day');
-    }
-
-    function applyWooPreset(preset) {
-      if (preset === 'all') {
-        wooDateFrom.value = '';
-        wooDateTo.value = '';
-        return;
-      }
-      if (preset === 'custom') return;
-      const now = new Date();
-      const daysMap = { today: 0, '3d': 2, '7d': 6, '30d': 29 };
-      const offsetDays = daysMap[preset] ?? 0;
-      const from = new Date(now.getTime() - offsetDays * 24 * 60 * 60 * 1000);
-      wooDateFrom.value = formatDateInputVn(from);
-      wooDateTo.value = formatDateInputVn(now);
-    }
-
-    async function markWooProcessing(orderId, triggerBtn) {
-      if (triggerBtn) triggerBtn.disabled = true;
-      showAlert('wooAlert', 'info', 'Đang chuyển đơn #' + orderId + ' sang trạng thái Đang xử lý...');
-      try {
-        const res = await apiFetch('/admin/woo/orders/' + encodeURIComponent(orderId) + '/status', {
-          method: 'POST',
-          body: JSON.stringify({ status: 'processing' }),
-        });
-        showAlert('wooAlert', 'ok', '✅ ' + (res.message || ('Đã chuyển đơn #' + orderId + ' sang Đang xử lý!')));
-        await loadWooOrders(true);
-      } catch (err) {
-        showAlert('wooAlert', 'err', '❌ Lỗi cập nhật đơn #' + orderId + ': ' + err.message);
-        if (triggerBtn) triggerBtn.disabled = false;
-      }
-    }
-
-    async function loadWooOrders(keepAlert = false) {
-      btnLoadWoo.disabled = true;
-      if (!keepAlert) showAlert('wooAlert', '', '');
-      try {
-        const params = new URLSearchParams({ status: 'on-hold,pending' });
-        if (wooDateFrom.value) {
-          params.set('after', new Date(wooDateFrom.value + 'T00:00:00+07:00').toISOString());
-        }
-        if (wooDateTo.value) {
-          params.set('before', new Date(wooDateTo.value + 'T23:59:59+07:00').toISOString());
-        }
-        const data = await apiFetch('/admin/woo/orders?' + params.toString());
-        wooOrderList.innerHTML = '';
-        if (!data.configured) {
-          showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
-          return;
-        }
-        const orders = data.orders || [];
-        if (orders.length === 0) {
-          const empty = document.createElement('div');
-          empty.className = 'sub';
-          empty.textContent = 'Không có đơn Website nào đang chờ xác nhận chuyển khoản trong khoảng thời gian đã chọn.';
-          wooOrderList.appendChild(empty);
-          return;
-        }
-        for (const order of orders) {
-          const row = document.createElement('div');
-          row.className = 'woo-item';
-
-          const meta = document.createElement('div');
-          meta.className = 'woo-meta';
-
-          const title = document.createElement('div');
-          title.className = 'woo-title';
-          title.textContent = '#' + order.number + ' — ' + formatVndClient(order.total) + ' (' + order.status + ')';
-          meta.appendChild(title);
-
-          const createdLine = document.createElement('div');
-          createdLine.textContent = '🕐 Ngày tạo: ' + formatOrderDateVn(order);
-          meta.appendChild(createdLine);
-
-          const customer = document.createElement('div');
-          customer.textContent = '👤 ' + order.customerName + (order.customerPhone ? ' — ' + order.customerPhone : '') + ' | 💳 ' + order.paymentMethodTitle;
-          meta.appendChild(customer);
-
-          if (order.items && order.items.length > 0) {
-            const itemsLine = document.createElement('div');
-            const summary = order.items.slice(0, 2).map((i) => i.name + ' x' + i.quantity).join(', ');
-            itemsLine.textContent = '📋 ' + summary + (order.items.length > 2 ? ' (+' + (order.items.length - 2) + ' SP)' : '');
-            meta.appendChild(itemsLine);
-          }
-
-          const btn = document.createElement('button');
-          btn.className = 'success';
-          btn.textContent = '✅ Đã nhận tiền → Đang xử lý';
-          btn.addEventListener('click', () => void markWooProcessing(order.id, btn));
-
-          row.appendChild(meta);
-          row.appendChild(btn);
-          wooOrderList.appendChild(row);
-        }
-      } catch (err) {
-        showAlert('wooAlert', 'err', '❌ Không tải được đơn Website: ' + err.message);
-      } finally {
-        btnLoadWoo.disabled = false;
-      }
-    }
-
-    function stopPolling() {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    }
-
-    function renderQrState(qr) {
-      if (!qr || qr.state === 'idle') {
-        qrBox.classList.add('hidden');
-        btnCancelQr.classList.add('hidden');
-        btnStartQr.disabled = false;
-        stopPolling();
-        return;
-      }
-
-      qrBox.classList.remove('hidden');
-
-      if (qr.state === 'generating') {
-        qrImg.classList.add('hidden');
-        qrStatusText.textContent = '⏳ Đang tạo mã QR từ Zalo...';
-        btnCancelQr.classList.remove('hidden');
-        btnStartQr.disabled = true;
-      } else if (qr.state === 'waiting_scan') {
-        if (qr.qrImageBase64) {
-          qrImg.src = 'data:image/png;base64,' + qr.qrImageBase64;
-          qrImg.classList.remove('hidden');
-        }
-        qrStatusText.textContent = '📱 Mở ứng dụng Zalo trên điện thoại và quét mã QR này.';
-        btnCancelQr.classList.remove('hidden');
-        btnStartQr.disabled = true;
-      } else if (qr.state === 'scanned') {
-        qrImg.classList.add('hidden');
-        qrStatusText.textContent = '✅ Đã quét bởi "' + (qr.scannedDisplayName || 'Zalo') + '". Hãy bấm "Đăng nhập" trên điện thoại để xác nhận!';
-        btnCancelQr.classList.remove('hidden');
-        btnStartQr.disabled = true;
-      } else if (qr.state === 'success') {
-        qrImg.classList.add('hidden');
-        qrBox.classList.add('hidden');
-        btnCancelQr.classList.add('hidden');
-        btnStartQr.disabled = false;
-        stopPolling();
-        showAlert(
-          'qrAlert',
-          'ok',
-          '🎉 Gia hạn Zalo thành công (UID: ' + (qr.uid || 'OK') + ')! ' + (qr.renderEnvSyncMessage || '')
+        const renderGearButton = () => h(Tooltip, { title: 'Thiết lập hệ thống' },
+          h(Button, {
+            size: 'small',
+            shape: 'circle',
+            type: activeTab === 'settings' ? 'primary' : 'default',
+            'aria-label': 'Thiết lập hệ thống',
+            onClick: openSettingsTab,
+            style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center' },
+          },
+            h('svg', {
+              viewBox: '0 0 24 24',
+              width: 15,
+              height: 15,
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 2,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            },
+              h('circle', { cx: 12, cy: 12, r: 3 }),
+              h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' })
+            )
+          )
         );
-        void loadStatus();
-      } else if (qr.state === 'expired' || qr.state === 'declined' || qr.state === 'error') {
-        qrImg.classList.add('hidden');
-        qrBox.classList.add('hidden');
-        btnCancelQr.classList.add('hidden');
-        btnStartQr.disabled = false;
-        stopPolling();
-        showAlert('qrAlert', 'err', qr.errorMessage || 'Đăng nhập QR thất bại.');
-      }
-    }
 
-    async function pollQrStatus() {
-      try {
-        const res = await apiFetch('/admin/zalo/qr/status');
-        renderQrState(res.qr);
-      } catch (err) {
-        stopPolling();
-        showAlert('qrAlert', 'err', 'Mất kết nối khi theo dõi QR: ' + err.message);
-      }
-    }
-
-    async function saveBotChatId(chatId, triggerBtn) {
-      const trimmed = (chatId || '').trim();
-      if (!trimmed) {
-        showAlert('botAlert', 'err', 'Vui lòng nhập hoặc chọn Group ID (VD: zgr-...).');
-        return;
-      }
-      if (triggerBtn) triggerBtn.disabled = true;
-      showAlert('botAlert', 'info', 'Đang lưu Group ID ' + trimmed + '...');
-      try {
-        const res = await apiFetch('/admin/zalo/bot/chat-id', {
-          method: 'POST',
-          body: JSON.stringify({ chatId: trimmed }),
-        });
-        botChatIdInput.value = trimmed;
-        showAlert('botAlert', 'ok', '✅ ' + (res.message || ('Đã lưu Group ID ' + trimmed)));
-        await loadBotChats(true);
-      } catch (err) {
-        showAlert('botAlert', 'err', '❌ Lỗi lưu Group ID: ' + err.message);
-      } finally {
-        if (triggerBtn) triggerBtn.disabled = false;
-      }
-    }
-
-    async function loadBotChats(silent = false) {
-      btnLoadBotChats.disabled = true;
-      if (!silent) showAlert('botAlert', 'info', 'Đang tìm các nhóm đã nhắn tin với Zalo Bot...');
-      try {
-        const data = await apiFetch('/admin/zalo/bot/chats');
-        botChatList.innerHTML = '';
-        const activeChatId = data.activeChatId || null;
-        if (activeChatId && !botChatIdInput.value) {
-          botChatIdInput.value = activeChatId;
-        }
-        const chats = data.chats || [];
-        if (!silent) {
-          if (chats.length > 0) {
-            showAlert('botAlert', 'ok', 'Tìm thấy ' + chats.length + ' nhóm/hội thoại gần nhất. Bấm "Chọn nhóm này" để kích hoạt.');
-          } else {
-            showAlert('botAlert', 'info', 'Chưa thấy tin nhắn nào gửi tới bot. Hãy vào nhóm Zalo nhắn "@TênBot /id" rồi bấm tìm lại.');
-          }
-        }
-        for (const c of chats) {
-          const row = document.createElement('div');
-          row.className = 'woo-item';
-
-          const meta = document.createElement('div');
-          meta.className = 'woo-meta';
-
-          const title = document.createElement('div');
-          title.className = 'woo-title';
-          title.textContent = c.chatId + ' (' + (c.chatType || 'CHAT') + ')' + (activeChatId === c.chatId ? ' — ĐANG CHỌN' : '');
-          meta.appendChild(title);
-
-          const detail = document.createElement('div');
-          const senderPart = c.lastSender ? '👤 ' + c.lastSender : '👤 Thành viên';
-          const textPart = c.lastText ? ' | 💬 "' + c.lastText + '"' : '';
-          detail.textContent = senderPart + textPart;
-          meta.appendChild(detail);
-
-          const btn = document.createElement('button');
-          btn.className = activeChatId === c.chatId ? 'secondary' : 'success';
-          btn.textContent = activeChatId === c.chatId ? '✅ Đang dùng nhóm này' : '✅ Chọn nhóm này';
-          btn.disabled = activeChatId === c.chatId;
-          btn.addEventListener('click', () => void saveBotChatId(c.chatId, btn));
-
-          row.appendChild(meta);
-          row.appendChild(btn);
-          botChatList.appendChild(row);
-        }
-      } catch (err) {
-        if (!silent) showAlert('botAlert', 'err', '❌ Không tìm được Group ID: ' + err.message);
-      } finally {
-        btnLoadBotChats.disabled = false;
-      }
-    }
-
-    btnSetBotWebhook.addEventListener('click', async () => {
-      btnSetBotWebhook.disabled = true;
-      showAlert('botAlert', 'info', 'Đang đăng ký Webhook với Zalo Bot API...');
-      try {
-        const res = await apiFetch('/admin/zalo/bot/webhook', {
-          method: 'POST',
-          body: '{}',
-        });
-        showAlert('botAlert', 'ok', '✅ ' + (res.message || 'Đã bật Webhook thành công!'));
-      } catch (err) {
-        showAlert('botAlert', 'err', '❌ ' + err.message);
-      } finally {
-        btnSetBotWebhook.disabled = false;
-      }
-    });
-
-    btnLoadBotChats.addEventListener('click', () => void loadBotChats(false));
-    btnSaveBotChatId.addEventListener('click', () => void saveBotChatId(botChatIdInput.value, btnSaveBotChatId));
-
-    btnCheck.addEventListener('click', () => void loadStatus());
-    btnLoadWoo.addEventListener('click', () => void loadWooOrders(false));
-    wooRangePreset.addEventListener('change', () => {
-      applyWooPreset(wooRangePreset.value);
-    });
-    wooDateFrom.addEventListener('change', () => {
-      wooRangePreset.value = 'custom';
-    });
-    wooDateTo.addEventListener('change', () => {
-      wooRangePreset.value = 'custom';
-    });
-    btnRefresh.addEventListener('click', () => {
-      showAlert('actionAlert', '', '');
-      void loadStatus();
-    });
-
-    btnTestZalo.addEventListener('click', async () => {
-      showAlert('actionAlert', 'info', 'Đang gửi tin nhắn test vào nhóm Zalo...');
-      try {
-        const res = await apiFetch('/admin/zalo/test', { method: 'POST', body: '{}' });
-        showAlert('actionAlert', 'ok', '✅ Đã gửi tin nhắn test thành công! (msgId: ' + (res.msgId || 'ok') + ')');
-      } catch (err) {
-        showAlert('actionAlert', 'err', '❌ Gửi test thất bại: ' + err.message);
-      }
-    });
-
-    btnRunDigest.addEventListener('click', async () => {
-      btnRunDigest.disabled = true;
-      showAlert('actionAlert', 'info', 'Đang tổng hợp và gửi báo cáo vào nhóm Zalo...');
-      try {
-        const res = await apiFetch('/admin/orders/run-digest', {
-          method: 'POST',
-          body: JSON.stringify({ force: true, waitForDelivery: true }),
-        });
-        const d = res.digest || {};
-        const syncNote = d.pancakeSync?.error
-          ? ' | ⚠️ Lỗi Pancake API: ' + d.pancakeSync.error
-          : d.pancakeSync?.configured
-            ? ' | Pancake API: ' + d.pancakeSync.fetchedCount + ' đơn'
-            : '';
-        const wooNote = d.wooSync?.error
-          ? ' | ⚠️ Lỗi WooCommerce API: ' + d.wooSync.error
-          : '';
-        showAlert(
-          'actionAlert',
-          d.pancakeSync?.error || d.wooSync?.error ? 'err' : 'ok',
-          '✅ Đã gửi báo cáo vào nhóm Zalo! (Shopee giao 1 ngày: ' + (d.deliveredCount ?? 0) + ', Shopee trì hoãn >24h: ' + (d.stuckCount ?? 0) + ', Website đang xử lý 1 ngày: ' + (d.wooProcessingCount ?? 0) + ')' + syncNote + wooNote
+        const renderSidebarBody = () => h('div', { className: 'flex flex-col h-full' },
+          h(BrandLogo, { compact: true, subtitle: 'Men Mộc An' }),
+          h(Menu, {
+            mode: 'inline',
+            className: 'sider-menu mt-5 flex-1',
+            selectedKeys: activeTab === 'settings' ? [] : [activeTab],
+            items: menuItems,
+            onClick: (e) => {
+              setActiveTab(e.key);
+              setDrawerOpen(false);
+            },
+          }),
+          h('div', { className: 'border-t border-mocan-border pt-3.5 flex flex-col gap-2.5' },
+            h('div', { className: 'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#FFFDF8] border border-mocan-border' },
+              h('div', { className: 'min-w-0' },
+                h('div', { className: 'font-bold text-sm text-gray-800 truncate' }, user.username),
+                h('div', { className: 'text-[11px] text-gray-500' }, 'Phiên hoạt động')
+              ),
+              h('div', { className: 'flex items-center gap-1.5 shrink-0' },
+                h(Tag, { color: isAdmin ? 'gold' : 'green', style: { margin: 0, fontWeight: 700 } }, user.role.toUpperCase()),
+                isAdmin ? renderGearButton() : null
+              )
+            ),
+            h(Button, { block: true, onClick: () => handleLogout('Bạn đã đăng xuất thành công.') }, 'Đăng xuất')
+          )
         );
-        void loadStatus();
-      } catch (err) {
-        showAlert('actionAlert', 'err', '❌ Gửi báo cáo thất bại: ' + err.message);
-      } finally {
-        btnRunDigest.disabled = false;
-      }
-    });
 
-    btnStartQr.addEventListener('click', async () => {
-      showAlert('qrAlert', '', '');
-      try {
-        const res = await apiFetch('/admin/zalo/qr/start', { method: 'POST', body: '{}' });
-        renderQrState(res.qr);
-        stopPolling();
-        pollTimer = setInterval(pollQrStatus, 1500);
-      } catch (err) {
-        showAlert('qrAlert', 'err', 'Không thể tạo mã QR: ' + err.message);
-      }
-    });
+        const isTableTab = activeTab === 'shopee' || activeTab === 'wordpress';
 
-    btnCancelQr.addEventListener('click', async () => {
-      stopPolling();
-      try {
-        const res = await apiFetch('/admin/zalo/qr/cancel', { method: 'POST', body: '{}' });
-        renderQrState(res.qr);
-        showAlert('qrAlert', 'info', 'Đã hủy phiên quét mã QR.');
-      } catch (err) {
-        showAlert('qrAlert', 'err', err.message);
-      }
-    });
+        return h(ConfigProvider, { theme: themeConfig },
+          h(Layout, { className: 'h-[100dvh] overflow-hidden w-full' },
+            isDesktop
+              ? h(Sider, { width: 260, className: 'app-sider shrink-0' }, renderSidebarBody())
+              : h(Drawer, {
+                  placement: 'left',
+                  open: drawerOpen,
+                  onClose: () => setDrawerOpen(false),
+                  width: 280,
+                  closable: false,
+                  styles: { body: { padding: '20px 14px 16px' } },
+                }, renderSidebarBody()),
 
-    // Auto-restore secret in current browser tab session if previously entered
-    const saved = sessionStorage.getItem('noti_admin_secret');
-    if (saved) {
-      secretInput.value = saved;
-      void loadStatus();
-    }
+            h(Layout, { className: 'min-w-0 flex-1 w-full h-full flex flex-col overflow-hidden' },
+              h(Header, { className: 'app-header shrink-0 flex items-center justify-between gap-3 w-full' },
+                h('div', { className: 'flex items-center gap-3 min-w-0' },
+                  !isDesktop
+                    ? h(Button, { size: 'middle', onClick: () => setDrawerOpen(true) }, 'Menu')
+                    : null,
+                  h('span', { className: 'text-xs font-extrabold tracking-widest text-mocan-goldDark truncate' }, sectionTitleMap[activeTab] || 'MỘC AN')
+                ),
+                h('div', { className: 'flex items-center gap-2 shrink-0' },
+                  h('span', { className: 'hidden sm:inline text-xs font-semibold text-gray-500 tabular-nums' }, clockText),
+                  !isDesktop
+                    ? h(Tag, { color: isAdmin ? 'gold' : 'green', style: { margin: 0, fontWeight: 700 } }, user.role.toUpperCase())
+                    : null,
+                  !isDesktop && isAdmin ? renderGearButton() : null
+                )
+              ),
+
+              h(Content, {
+                className: isTableTab
+                  ? 'w-full flex-1 min-h-0 overflow-hidden flex flex-col px-4 sm:px-6 lg:px-7 py-4 lg:py-5'
+                  : 'w-full flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-7 py-5 lg:py-6',
+              },
+                // ===== TAB 1: THIẾT LẬP (ADMIN ONLY) =====
+                isAdmin && activeTab === 'settings'
+                  ? h('div', { className: 'w-full flex flex-col gap-5' },
+                      h('div', { className: 'flex flex-col sm:flex-row sm:items-end justify-between gap-3' },
+                        h('div', null,
+                          h(Title, { level: 3, style: { margin: 0 } }, 'Thiết lập Hệ thống'),
+                          h(Text, { type: 'secondary' }, 'Giám sát kết nối Zalo Bot, gửi báo cáo định kỳ và cấu hình nhóm nhận thông báo.')
+                        ),
+                        h(Button, { loading: statusLoading, onClick: () => void loadAdminStatus() }, 'Tải lại trạng thái')
+                      ),
+
+                      h(Card, {
+                        className: 'mocan-card w-full',
+                        title: 'Trạng thái Hệ thống',
+                        extra: h(Tag, { color: 'gold', style: { margin: 0, fontWeight: 700 } }, 'Quản trị viên'),
+                      },
+                        h(Row, { gutter: [14, 14] },
+                          h(Col, { xs: 24, md: 12, xl: 8 },
+                            h(Card, { className: 'stat-card h-full', size: 'small' },
+                              h('div', { className: 'text-xs text-gray-500 font-semibold uppercase tracking-wide mb-2' }, 'Kết nối Zalo'),
+                              statusData
+                                ? h(Tag, {
+                                    color: statusData.zalo?.connected ? 'green' : 'red',
+                                    style: { fontSize: 13, padding: '4px 10px', fontWeight: 700, whiteSpace: 'normal' },
+                                  }, (statusData.zalo?.connected ? 'Đã kết nối' : 'Mất kết nối') + ' (' + zaloModeLabel + ')')
+                                : h(Text, { type: 'secondary' }, '—')
+                            )
+                          ),
+                          h(Col, { xs: 12, sm: 6, xl: 4 },
+                            h(Card, { className: 'stat-card h-full', size: 'small' },
+                              h(Statistic, { title: 'Bộ nhớ', value: (statusData?.storageMode || '—').toUpperCase(), valueStyle: { fontSize: 18, fontWeight: 800 } })
+                            )
+                          ),
+                          h(Col, { xs: 12, sm: 6, xl: 4 },
+                            h(Card, { className: 'stat-card h-full', size: 'small' },
+                              h(Statistic, { title: 'Hàng đợi tin', value: statusData?.queue?.length ?? 0, valueStyle: { fontSize: 18, fontWeight: 800 } })
+                            )
+                          ),
+                          h(Col, { xs: 12, sm: 6, xl: 4 },
+                            h(Card, { className: 'stat-card h-full', size: 'small' },
+                              h(Statistic, { title: 'Đơn kẹt > 24h', value: statusData?.monitor?.watchingProcessedCount ?? 0, valueStyle: { fontSize: 18, fontWeight: 800 } })
+                            )
+                          ),
+                          h(Col, { xs: 12, sm: 6, xl: 4 },
+                            h(Card, { className: 'stat-card h-full', size: 'small' },
+                              h(Statistic, { title: 'Giao 1 ngày', value: statusData?.monitor?.pendingDeliveredCount ?? 0, valueStyle: { fontSize: 18, fontWeight: 800 } })
+                            )
+                          )
+                        ),
+                        h('div', { className: 'flex flex-wrap gap-2.5 mt-5' },
+                          h(Button, { type: 'primary', loading: digestLoading, onClick: () => void handleRunDigest() }, 'Gửi báo cáo ngay'),
+                          h(Button, { type: 'primary', className: 'btn-leaf', loading: testZaloLoading, onClick: () => void handleTestZalo() }, 'Gửi tin test vào nhóm Zalo')
+                        ),
+                        actionBanner ? h(Alert, { type: actionBanner.type, showIcon: true, message: actionBanner.text, className: 'mt-4' }) : null
+                      ),
+
+                      isBotMode
+                        ? h(Card, {
+                            className: 'mocan-card w-full',
+                            title: 'Zalo Bot — Chọn Group nhận thông báo',
+                            extra: h(Tag, { color: 'green', style: { margin: 0, fontWeight: 700 } }, 'Zalo Bot API chính thức'),
+                          },
+                            h(Text, { type: 'secondary', className: 'block mb-4' },
+                              'Để lấy mã nhóm (zgr-...): Bước 1 bấm "Bật Webhook nhận tin nhóm" → Bước 2 vào nhóm Zalo nhắn "@TênBot /id" → Bước 3 bấm "Tìm Group ID từ tin nhắn gần nhất" rồi chọn nhóm.'
+                            ),
+                            h('div', { className: 'flex flex-wrap gap-2.5 mb-4' },
+                              h(Button, { loading: webhookLoading, onClick: () => void handleSetBotWebhook() }, 'Bật Webhook nhận tin nhóm'),
+                              h(Button, { type: 'primary', loading: botLoading, onClick: () => void loadBotChats(false) }, 'Tìm Group ID từ tin nhắn gần nhất')
+                            ),
+                            h('div', { className: 'flex flex-col sm:flex-row gap-2.5 max-w-2xl' },
+                              h(Input, {
+                                value: botChatInput,
+                                onChange: (e) => setBotChatInput(e.target.value),
+                                placeholder: 'Hoặc dán trực tiếp Group ID (VD: zgr-...)...',
+                                className: 'flex-1',
+                              }),
+                              h(Button, {
+                                type: 'primary',
+                                className: 'btn-leaf shrink-0',
+                                loading: saveChatLoading,
+                                onClick: () => void handleSaveBotChatId(botChatInput),
+                              }, 'Lưu Group ID')
+                            ),
+                            botBanner ? h(Alert, { type: botBanner.type, showIcon: true, message: botBanner.text, className: 'mt-4' }) : null,
+                            botChats.length > 0
+                              ? h(Table, {
+                                  className: 'mt-4',
+                                  size: 'middle',
+                                  rowKey: 'chatId',
+                                  columns: botChatColumns,
+                                  dataSource: botChats,
+                                  pagination: false,
+                                  scroll: { x: 640, y: 260 },
+                                })
+                              : null
+                          )
+                        : h(Card, { className: 'mocan-card w-full', title: 'Quét mã QR gia hạn Zalo (Dự phòng)' },
+                            h(Text, { type: 'secondary', className: 'block mb-4' },
+                              'Chế độ dự phòng khi chưa cấu hình ZALO_BOT_TOKEN. Quét mã QR để đăng nhập lại phiên Zalo cá nhân.'
+                            ),
+                            h(Space, { wrap: true },
+                              h(Button, { type: 'primary', onClick: () => void handleStartQr() }, 'Tạo mã QR đăng nhập Zalo'),
+                              qrState && ['generating', 'waiting_scan', 'scanned'].includes(qrState.state)
+                                ? h(Button, { danger: true, onClick: () => void handleCancelQr() }, 'Hủy phiên QR')
+                                : null
+                            ),
+                            qrState && ['generating', 'waiting_scan', 'scanned'].includes(qrState.state)
+                              ? h('div', { className: 'mt-4 p-5 text-center rounded-xl border border-dashed border-amber-400/60 bg-[#FFFDF8]' },
+                                  qrState.qrImageBase64 ? h('img', { src: 'data:image/png;base64,' + qrState.qrImageBase64, alt: 'Zalo QR', className: 'w-56 h-56 mx-auto mb-3 bg-white p-2.5 rounded-xl border border-mocan-border' }) : null,
+                                  h('div', null,
+                                    qrState.state === 'generating'
+                                      ? 'Đang tạo mã QR từ Zalo...'
+                                      : qrState.state === 'waiting_scan'
+                                        ? 'Mở ứng dụng Zalo trên điện thoại và quét mã QR này.'
+                                        : 'Đã quét bởi "' + (qrState.scannedDisplayName || 'Zalo') + '". Bấm Đăng nhập trên điện thoại.'
+                                  )
+                                )
+                              : null,
+                            qrBanner ? h(Alert, { type: qrBanner.type, showIcon: true, message: qrBanner.text, className: 'mt-4' }) : null
+                          )
+                    )
+                  : null,
+
+                // ===== TAB 2: ĐƠN HÀNG SHOPEE =====
+                activeTab === 'shopee'
+                  ? h('div', { className: 'w-full flex-1 min-h-0 flex flex-col gap-3 overflow-hidden' },
+                      h('div', { className: 'shrink-0' },
+                        h(Title, { level: 3, style: { margin: 0 } }, 'Đơn hàng Shopee'),
+                        h(Text, { type: 'secondary' }, 'Tra cứu danh sách đơn hàng Shopee đồng bộ từ Pancake POS theo khoảng thời gian và trạng thái.')
+                      ),
+                      h(Card, {
+                        className: 'mocan-card w-full flex-1 min-h-0 flex flex-col overflow-hidden',
+                        styles: { body: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', padding: '16px 20px' } },
+                      },
+                        h('div', { className: 'shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end mb-3' },
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Khoảng thời gian'),
+                            h(Select, {
+                              className: 'w-full',
+                              value: shopeePreset,
+                              onChange: (val) => {
+                                setShopeePreset(val);
+                                if (val !== 'custom') {
+                                  const r = computeDateRange(val);
+                                  setShopeeFrom(r.from);
+                                  setShopeeTo(r.to);
+                                }
+                              },
+                              options: [
+                                { value: 'today', label: 'Hôm nay' },
+                                { value: '3d', label: '3 ngày qua' },
+                                { value: '7d', label: '7 ngày qua' },
+                                { value: '14d', label: '14 ngày qua' },
+                                { value: '30d', label: '30 ngày qua' },
+                                { value: 'custom', label: 'Tùy chọn ngày' },
+                              ],
+                            })
+                          ),
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Từ ngày'),
+                            h('input', {
+                              type: 'date',
+                              className: 'date-native',
+                              value: shopeeFrom,
+                              onChange: (e) => { setShopeeFrom(e.target.value); setShopeePreset('custom'); },
+                            })
+                          ),
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Đến ngày'),
+                            h('input', {
+                              type: 'date',
+                              className: 'date-native',
+                              value: shopeeTo,
+                              onChange: (e) => { setShopeeTo(e.target.value); setShopeePreset('custom'); },
+                            })
+                          ),
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Trạng thái'),
+                            h(Select, {
+                              className: 'w-full',
+                              value: shopeeStatus,
+                              onChange: setShopeeStatus,
+                              options: [
+                                { value: 'all', label: 'Tất cả trạng thái' },
+                                { value: 'pending', label: 'Chờ xử lý / Chuẩn bị hàng' },
+                                { value: 'shipping', label: 'Đang giao hàng' },
+                                { value: 'delivered', label: 'Đã giao thành công' },
+                                { value: 'cancelled', label: 'Đã hủy / Hoàn' },
+                              ],
+                            })
+                          ),
+                          h('div', { className: 'sm:col-span-2 lg:col-span-1' },
+                            h(Button, {
+                              type: 'primary',
+                              block: true,
+                              className: 'btn-shopee',
+                              loading: shopeeLoading,
+                              onClick: () => void handleLoadShopee(),
+                              style: { height: 36 },
+                            }, 'Lọc đơn Shopee')
+                          )
+                        ),
+                        shopeeBanner ? h(Alert, { type: shopeeBanner.type, showIcon: true, message: shopeeBanner.text, className: 'shrink-0 mb-3' }) : null,
+                        h('div', { ref: tableBoxRef, className: 'flex-1 min-h-0 overflow-hidden' },
+                          shopeeLoaded
+                            ? h(Table, {
+                                size: 'middle',
+                                rowKey: 'orderSn',
+                                columns: shopeeColumns,
+                                dataSource: shopeeOrders,
+                                loading: shopeeLoading,
+                                scroll: { x: 1120, y: tableScrollY },
+                                pagination: { pageSize: 20, showSizeChanger: true, showTotal: (t) => 'Tổng ' + t + ' đơn', style: { marginBottom: 0 } },
+                                locale: { emptyText: 'Không có đơn hàng Shopee nào khớp điều kiện lọc.' },
+                              })
+                            : null
+                        )
+                      )
+                    )
+                  : null,
+
+                // ===== TAB 3: ĐƠN HÀNG WORDPRESS =====
+                activeTab === 'wordpress'
+                  ? h('div', { className: 'w-full flex-1 min-h-0 flex flex-col gap-3 overflow-hidden' },
+                      h('div', { className: 'shrink-0' },
+                        h(Title, { level: 3, style: { margin: 0 } }, 'Đơn hàng WordPress'),
+                        h(Text, { type: 'secondary' }, 'Lọc đơn đang Tạm giữ / Chờ thanh toán trên matonglenmen.vn. Sau khi kiểm tra chuyển khoản, bấm chuyển sang Đang xử lý.')
+                      ),
+                      h(Card, {
+                        className: 'mocan-card w-full flex-1 min-h-0 flex flex-col overflow-hidden',
+                        styles: { body: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', padding: '16px 20px' } },
+                      },
+                        h('div', { className: 'shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end mb-3' },
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Khoảng thời gian'),
+                            h(Select, {
+                              className: 'w-full',
+                              value: wooPreset,
+                              onChange: (val) => {
+                                setWooPreset(val);
+                                if (val !== 'custom') {
+                                  const r = computeDateRange(val);
+                                  setWooFrom(r.from);
+                                  setWooTo(r.to);
+                                }
+                              },
+                              options: [
+                                { value: 'all', label: 'Tất cả' },
+                                { value: 'today', label: 'Hôm nay' },
+                                { value: '3d', label: '3 ngày qua' },
+                                { value: '7d', label: '7 ngày qua' },
+                                { value: '30d', label: '30 ngày qua' },
+                                { value: 'custom', label: 'Tùy chọn ngày' },
+                              ],
+                            })
+                          ),
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Từ ngày'),
+                            h('input', {
+                              type: 'date',
+                              className: 'date-native',
+                              value: wooFrom,
+                              onChange: (e) => { setWooFrom(e.target.value); setWooPreset('custom'); },
+                            })
+                          ),
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Đến ngày'),
+                            h('input', {
+                              type: 'date',
+                              className: 'date-native',
+                              value: wooTo,
+                              onChange: (e) => { setWooTo(e.target.value); setWooPreset('custom'); },
+                            })
+                          ),
+                          h('div', null,
+                            h(Button, {
+                              type: 'primary',
+                              block: true,
+                              loading: wooLoading,
+                              onClick: () => void handleLoadWoo(false),
+                              style: { height: 36 },
+                            }, 'Lọc đơn chờ CK')
+                          )
+                        ),
+                        wooBanner ? h(Alert, { type: wooBanner.type, showIcon: true, message: wooBanner.text, className: 'shrink-0 mb-3' }) : null,
+                        h('div', { ref: tableBoxRef, className: 'flex-1 min-h-0 overflow-hidden' },
+                          wooLoaded
+                            ? h(Table, {
+                                size: 'middle',
+                                rowKey: 'id',
+                                columns: wooColumns,
+                                dataSource: wooOrders,
+                                loading: wooLoading,
+                                scroll: { x: 1120, y: tableScrollY },
+                                pagination: { pageSize: 20, showSizeChanger: true, showTotal: (t) => 'Tổng ' + t + ' đơn', style: { marginBottom: 0 } },
+                                locale: { emptyText: 'Không có đơn WordPress nào đang chờ xác nhận chuyển khoản.' },
+                              })
+                            : null
+                        )
+                      )
+                    )
+                  : null
+              )
+            )
+          )
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+    })();
   </script>
 </body>
 </html>
 `;
 
 export const uiRoute: FastifyPluginAsync = async (app) => {
-  const serveDashboard = async (_request: unknown, reply: { type: (t: string) => { code: (c: number) => { send: (body: string) => unknown } } }) => {
+  const serveDashboard = async (
+    _request: unknown,
+    reply: {
+      type: (t: string) => { code: (c: number) => { send: (body: string) => unknown } };
+    },
+  ) => {
     return reply.type('text/html; charset=utf-8').code(200).send(DASHBOARD_HTML);
   };
 

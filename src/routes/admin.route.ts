@@ -1,7 +1,8 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import type { OrderMonitorService } from '../services/order-monitor.service.js';
+import type { PancakeService } from '../services/pancake.service.js';
 import type { QueueService } from '../services/queue.service.js';
 import type { ShopeeService } from '../services/shopee.service.js';
 import type { StorageService } from '../services/storage.service.js';
@@ -17,18 +18,32 @@ import {
 } from '../services/zalo.service.js';
 import { formatVietnamTime } from '../utils/format-order.js';
 
+export type DashboardRole = 'admin' | 'manager';
+
+export interface AuthUser {
+  username: string;
+  role: DashboardRole;
+}
+
 export interface AdminRouteOptions {
   adminSecret?: string;
+  adminUsername?: string;
+  adminPassword?: string;
+  managerSecret?: string;
+  managerUsername?: string;
+  managerPassword?: string;
   zaloBotWebhookSecret?: string;
   storage: StorageService;
   zalo: ZaloService;
   shopee: ShopeeService;
+  pancake: PancakeService;
   woo: WooCommerceService;
   queue: QueueService;
   orderMonitor: OrderMonitorService;
   nodeEnv: 'development' | 'production' | 'test';
   defaultZaloGroupConfigured: boolean;
   notifyStatuses: string[];
+  orderLinkTemplate: string;
   skipSignatureVerify: boolean;
 }
 
@@ -70,11 +85,93 @@ const wooStatusBodySchema = z
   })
   .optional();
 
-function verifyAdminSecret(provided: string, expected: string): boolean {
+const loginBodySchema = z.object({
+  username: z.string().trim().min(1, 'Vui lòng nhập tên đăng nhập'),
+  password: z.string().min(1, 'Vui lòng nhập mật khẩu'),
+});
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function secureEquals(provided: string, expected: string): boolean {
   const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
   const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
   return timingSafeEqual(providedDigest, expectedDigest);
 }
+
+function signSessionToken(user: AuthUser, signingKey: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      u: user.username,
+      r: user.role,
+      exp: Date.now() + SESSION_TTL_MS,
+    }),
+    'utf8',
+  ).toString('base64url');
+
+  const sig = createHmac('sha256', signingKey)
+    .update(payload, 'utf8')
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySessionToken(
+  token: string,
+  signingKey: string,
+): AuthUser | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) {
+    return null;
+  }
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) {
+    return null;
+  }
+
+  const expectedSig = createHmac('sha256', signingKey)
+    .update(payloadB64, 'utf8')
+    .digest('base64url');
+
+  if (!secureEquals(sigB64, expectedSig)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8'),
+    ) as { u?: unknown; r?: unknown; exp?: unknown };
+
+    if (
+      typeof parsed.u !== 'string' ||
+      (parsed.r !== 'admin' && parsed.r !== 'manager') ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+
+    return { username: parsed.u, role: parsed.r };
+  } catch {
+    return null;
+  }
+}
+
+function isManagerAllowedRoute(method: string, url: string): boolean {
+  const path = url.split('?')[0] ?? '';
+  if (method === 'GET' && path === '/auth/me') return true;
+  if (method === 'GET' && path === '/admin/shopee/orders') return true;
+  if (method === 'GET' && path === '/admin/woo/orders') return true;
+  if (method === 'POST' && /^\/admin\/woo\/orders\/[^/]+\/status$/.test(path)) {
+    return true;
+  }
+  return false;
+}
+
+const SHOPEE_STATUS_GROUPS: Record<string, Set<string>> = {
+  pending: new Set(['READY_TO_SHIP', 'PROCESSED', 'UNPAID']),
+  shipping: new Set(['SHIPPED', 'IN_TRANSIT']),
+  delivered: new Set(['TO_CONFIRM_RECEIVE', 'COMPLETED']),
+  cancelled: new Set(['CANCELLED', 'IN_CANCEL', 'TO_RETURN']),
+};
 
 export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
   app,
@@ -82,21 +179,85 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
 ) => {
   const {
     adminSecret,
+    adminUsername = 'admin',
+    adminPassword,
+    managerSecret,
+    managerUsername = 'manager',
+    managerPassword,
     zaloBotWebhookSecret,
     storage,
     zalo,
     shopee,
+    pancake,
     woo,
     queue,
     orderMonitor,
     nodeEnv,
     defaultZaloGroupConfigured,
     notifyStatuses,
+    orderLinkTemplate,
     skipSignatureVerify,
   } = options;
 
+  const effectiveAdminPassword = adminPassword?.trim() || adminSecret?.trim() || undefined;
+  const effectiveManagerPassword = managerPassword?.trim() || managerSecret?.trim() || undefined;
+  const sessionSigningKey =
+    adminSecret?.trim() || effectiveAdminPassword || effectiveManagerPassword;
+
+  app.post('/auth/login', async (request, reply) => {
+    if (!sessionSigningKey) {
+      return reply.code(503).send({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message: 'Chưa cấu hình tài khoản đăng nhập (ADMIN_SECRET / ADMIN_PASSWORD).',
+      });
+    }
+
+    const { username, password } = loginBodySchema.parse(request.body);
+    const normalizedUser = username.trim().toLowerCase();
+    let matchedUser: AuthUser | null = null;
+
+    if (
+      effectiveAdminPassword &&
+      normalizedUser === adminUsername.trim().toLowerCase() &&
+      secureEquals(password, effectiveAdminPassword)
+    ) {
+      matchedUser = { username: adminUsername.trim(), role: 'admin' };
+    } else if (
+      effectiveManagerPassword &&
+      normalizedUser === managerUsername.trim().toLowerCase() &&
+      secureEquals(password, effectiveManagerPassword)
+    ) {
+      matchedUser = { username: managerUsername.trim(), role: 'manager' };
+    }
+
+    if (!matchedUser) {
+      request.log.warn(
+        { username: normalizedUser },
+        'Rejected invalid dashboard login attempt',
+      );
+      return reply.code(401).send({
+        statusCode: 401,
+        error: 'Unauthorized',
+        message: 'Sai tên đăng nhập hoặc mật khẩu.',
+      });
+    }
+
+    const token = signSessionToken(matchedUser, sessionSigningKey);
+    return reply.code(200).send({
+      status: 'ok',
+      token,
+      user: matchedUser,
+    });
+  });
+
   app.addHook('onRequest', async (request, reply) => {
-    if (!adminSecret) {
+    const path = (request.url.split('?')[0] ?? '');
+    if (request.method === 'POST' && path === '/auth/login') {
+      return;
+    }
+
+    if (!sessionSigningKey) {
       request.log.warn(
         'Admin endpoint called while ADMIN_SECRET is not configured',
       );
@@ -107,19 +268,157 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       });
     }
 
-    const headerValue = request.headers['x-admin-secret'];
-    const providedSecret =
-      typeof headerValue === 'string' ? headerValue.trim() : '';
+    let authUser: AuthUser | null = null;
 
-    if (!providedSecret || !verifyAdminSecret(providedSecret, adminSecret)) {
+    const authHeader = request.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        authUser = verifySessionToken(token, sessionSigningKey);
+      }
+    }
+
+    if (!authUser && adminSecret) {
+      const headerValue = request.headers['x-admin-secret'];
+      const providedSecret =
+        typeof headerValue === 'string' ? headerValue.trim() : '';
+      if (providedSecret && secureEquals(providedSecret, adminSecret)) {
+        authUser = { username: adminUsername.trim(), role: 'admin' };
+      }
+    }
+
+    if (!authUser) {
       request.log.warn(
-        { url: request.url, hasHeader: Boolean(providedSecret) },
+        { url: request.url },
         'Rejected unauthorized admin API request',
       );
       return reply.code(401).send({
         statusCode: 401,
         error: 'Unauthorized',
-        message: 'Invalid or missing x-admin-secret header',
+        message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
+      });
+    }
+
+    (request as unknown as { authUser?: AuthUser }).authUser = authUser;
+
+    if (
+      authUser.role === 'manager' &&
+      !isManagerAllowedRoute(request.method, request.url)
+    ) {
+      request.log.warn(
+        { url: request.url, role: authUser.role },
+        'Forbidden manager access to admin-only endpoint',
+      );
+      return reply.code(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Tài khoản Manager không có quyền truy cập mục Thiết lập hệ thống.',
+      });
+    }
+  });
+
+  app.get('/auth/me', async (request, reply) => {
+    const authUser = (request as unknown as { authUser?: AuthUser }).authUser;
+    return reply.code(200).send({
+      status: 'ok',
+      user: authUser ?? null,
+    });
+  });
+
+  app.get('/admin/shopee/orders', async (request, reply) => {
+    if (!pancake.isConfigured()) {
+      return reply.code(200).send({
+        status: 'ok',
+        configured: false,
+        orders: [],
+      });
+    }
+
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const afterStr =
+      typeof query.after === 'string' && query.after.trim()
+        ? query.after.trim()
+        : undefined;
+    const beforeStr =
+      typeof query.before === 'string' && query.before.trim()
+        ? query.before.trim()
+        : undefined;
+    const statusFilter =
+      typeof query.status === 'string' && query.status.trim()
+        ? query.status.trim().toLowerCase()
+        : 'all';
+
+    const afterMs = afterStr ? Date.parse(afterStr) : Number.NaN;
+    const beforeMs = beforeStr ? Date.parse(beforeStr) : Number.NaN;
+    const nowMs = Date.now();
+    const lookbackDays = Number.isFinite(afterMs)
+      ? Math.min(30, Math.max(1, Math.ceil((nowMs - afterMs) / (24 * 60 * 60 * 1000)) + 1))
+      : 14;
+
+    try {
+      const fetched = await pancake.fetchRecentOrders({ lookbackDays, nowMs });
+      const allowedStatuses = SHOPEE_STATUS_GROUPS[statusFilter];
+
+      const filtered = fetched
+        .map((order) => {
+          const createdAtMs =
+            typeof order.orderDetail.create_time === 'number' &&
+            order.orderDetail.create_time > 0
+              ? order.orderDetail.create_time * 1000
+              : order.eventTimeMs;
+          return { order, createdAtMs };
+        })
+        .filter(({ order, createdAtMs }) => {
+          if (Number.isFinite(afterMs) && createdAtMs < afterMs) return false;
+          if (Number.isFinite(beforeMs) && createdAtMs > beforeMs) return false;
+          if (allowedStatuses && !allowedStatuses.has(order.orderStatus)) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => b.createdAtMs - a.createdAtMs)
+        .map(({ order, createdAtMs }) => ({
+          orderSn: order.orderSn,
+          status: order.orderStatus,
+          rawStatus: order.rawStatus,
+          createdAtMs,
+          eventTimeMs: order.eventTimeMs,
+          buyerUsername: order.orderDetail.buyer_username || 'Khách Shopee',
+          totalAmount: order.orderDetail.total_amount ?? 0,
+          carrier:
+            order.orderDetail.shipping_carrier ||
+            order.orderDetail.package_list?.[0]?.shipping_carrier ||
+            'Chưa cập nhật',
+          trackingNumber: order.trackingNumber ?? null,
+          note:
+            order.orderDetail.message_to_seller ||
+            order.orderDetail.note ||
+            null,
+          items: (order.orderDetail.item_list ?? []).map((item) => ({
+            name: item.item_name || 'Sản phẩm',
+            modelName: item.model_name || null,
+            quantity: item.model_quantity_purchased ?? 1,
+          })),
+          orderUrl: orderLinkTemplate.replace(
+            '{order_sn}',
+            encodeURIComponent(order.orderSn),
+          ),
+        }));
+
+      return reply.code(200).send({
+        status: 'ok',
+        configured: true,
+        orders: filtered,
+      });
+    } catch (err) {
+      request.log.error({ err }, 'Failed to fetch Shopee orders via Pancake API');
+      return reply.code(502).send({
+        statusCode: 502,
+        error: 'Pancake API Error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Không lấy được danh sách đơn Shopee từ Pancake POS.',
       });
     }
   });

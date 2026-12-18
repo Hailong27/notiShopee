@@ -179,8 +179,19 @@ const envSchema = z
     // Fallback alert webhook (Telegram / Discord / Slack) when Zalo session drops
     FALLBACK_WEBHOOK_URL: optionalUrl(),
 
-    // Admin API protection (Phase 4)
+    // Admin API protection & Dashboard role-based login (Admin + Manager)
     ADMIN_SECRET: optionalString(),
+    ADMIN_USERNAME: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).default('admin'),
+    ),
+    ADMIN_PASSWORD: optionalString(),
+    MANAGER_SECRET: optionalString(),
+    MANAGER_USERNAME: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().min(1).default('manager'),
+    ),
+    MANAGER_PASSWORD: optionalString(),
 
     // Pancake POS Webhook & Open API integration (for Normal Shopee Shops via Pancake POS)
     PANCAKE_WEBHOOK_SECRET: optionalString(),

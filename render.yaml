@@ -87,9 +87,15 @@ services:
       - key: FALLBACK_WEBHOOK_URL
         sync: false
 
-      # Admin API Protection
+      # Admin API Protection & Dashboard Accounts (Admin + Manager)
       - key: ADMIN_SECRET
         sync: false
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: MANAGER_SECRET
+        sync: false
+      - key: MANAGER_USERNAME
+        value: manager
 
       # Pancake POS Webhook & Open API (pos.pages.fm -> /webhooks/pancake)
       - key: PANCAKE_WEBHOOK_SECRET
