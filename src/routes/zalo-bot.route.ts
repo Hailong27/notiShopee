@@ -37,12 +37,18 @@ export const zaloBotRoute: FastifyPluginAsync<ZaloBotRouteOptions> = async (
   });
 
   app.post('/webhooks/zalo-bot', async (request, reply) => {
-    if (webhookSecret) {
+    const effectiveSecret =
+      webhookSecret ||
+      (typeof zalo.getDefaultBotWebhookSecret === 'function'
+        ? zalo.getDefaultBotWebhookSecret()
+        : null);
+
+    if (effectiveSecret) {
       const headerValue = request.headers['x-bot-api-secret-token'];
       const provided =
         typeof headerValue === 'string' ? headerValue.trim() : '';
 
-      if (!provided || !verifyWebhookSecret(provided, webhookSecret)) {
+      if (!provided || !verifyWebhookSecret(provided, effectiveSecret)) {
         request.log.warn(
           { hasHeader: Boolean(provided) },
           'Rejected Zalo Bot webhook with invalid X-Bot-Api-Secret-Token',

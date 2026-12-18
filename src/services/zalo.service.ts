@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   CloseReason,
@@ -690,6 +691,16 @@ export class ZaloService {
     }
   }
 
+  public getDefaultBotWebhookSecret(): string | null {
+    if (!this.botToken) {
+      return null;
+    }
+    return createHash('sha256')
+      .update(`notishopee:zalo-bot-webhook:${this.botToken}`, 'utf8')
+      .digest('hex')
+      .slice(0, 32);
+  }
+
   public async setBotWebhook(
     webhookUrl: string,
     secretToken?: string,
@@ -707,11 +718,16 @@ export class ZaloService {
       );
     }
 
+    const effectiveSecret =
+      secretToken?.trim() ||
+      this.getDefaultBotWebhookSecret() ||
+      'notishopee_zalo_webhook_secret';
+
     const endpoint = `${this.botApiBaseUrl}/bot${this.botToken}/setWebhook`;
-    const body: Record<string, string> = { url: trimmedUrl };
-    if (secretToken && secretToken.trim()) {
-      body.secret_token = secretToken.trim();
-    }
+    const body: Record<string, string> = {
+      url: trimmedUrl,
+      secret_token: effectiveSecret,
+    };
 
     const response = await fetch(endpoint, {
       method: 'POST',
