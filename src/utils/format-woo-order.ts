@@ -39,7 +39,7 @@ export function formatWooOrderMessage(order: WooOrderSummary): string {
   const statusLabel = translateWooStatus(order.status);
 
   const lines: string[] = [
-    '🌐 ĐƠN HÀNG WEBSITE MỚI (WORDPRESS)',
+    '🌐 ĐƠN HÀNG WORDPRESS MỚI',
     `📦 Mã đơn: #${order.number}`,
     `🕐 Thời gian đặt: ${timeLabel}`,
     `👤 Khách hàng: ${order.customerName}${order.customerPhone ? ` — ${order.customerPhone}` : ''}`,

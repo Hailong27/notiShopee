@@ -165,7 +165,7 @@ describe('WordPress / WooCommerce Webhook & Order Status API', () => {
       assert.equal(sentMessages.length, 1);
 
       const msg = sentMessages[0] ?? '';
-      assert.ok(msg.includes('🌐 ĐƠN HÀNG WEBSITE MỚI (WORDPRESS)'));
+      assert.ok(msg.includes('🌐 ĐƠN HÀNG WORDPRESS MỚI'));
       assert.equal(msg.includes('🛒 ĐƠN HÀNG SHOPEE MỚI'), false);
       assert.ok(msg.includes('📦 Mã đơn: #1045'));
       assert.ok(msg.includes('👤 Khách hàng: Trần Minh Anh — 0987654321'));
