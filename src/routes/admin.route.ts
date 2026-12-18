@@ -267,8 +267,22 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
+    const after =
+      typeof query.after === 'string' && query.after.trim()
+        ? query.after.trim()
+        : undefined;
+    const before =
+      typeof query.before === 'string' && query.before.trim()
+        ? query.before.trim()
+        : undefined;
+
     try {
-      const orders = await woo.listOrders({ statuses, perPage: 20 });
+      const orders = await woo.listOrders({
+        statuses,
+        perPage: 50,
+        after,
+        before,
+      });
       return reply.code(200).send({
         status: 'ok',
         configured: true,

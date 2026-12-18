@@ -64,9 +64,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       flex-wrap: wrap;
       align-items: center;
     }
-    input[type="password"], input[type="text"] {
+    input[type="password"], input[type="text"], input[type="date"], select {
       flex: 1;
-      min-width: 200px;
+      min-width: 140px;
       padding: 10px 14px;
       border-radius: 10px;
       border: 1px solid var(--card-border);
@@ -75,7 +75,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 14px;
       outline: none;
     }
-    input:focus { border-color: var(--primary); }
+    input:focus, select:focus { border-color: var(--primary); }
+    label.field-label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
     button {
       padding: 10px 16px;
       border: none;
@@ -242,8 +249,29 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       <p class="sub" style="margin-bottom: 12px;">
         Danh sách đơn đang <strong>Tạm giữ / Chờ thanh toán</strong> trên WordPress. Sau khi kiểm tra tài khoản ngân hàng đã nhận tiền, bấm 1 nút để chuyển sang <strong>Đang xử lý</strong>.
       </p>
+      <div class="row" style="margin-bottom: 10px;">
+        <label class="field-label">
+          <span>Khoảng thời gian</span>
+          <select id="wooRangePreset" style="min-width: 150px;">
+            <option value="all">Tất cả</option>
+            <option value="today">Hôm nay</option>
+            <option value="3d">3 ngày qua</option>
+            <option value="7d">7 ngày qua</option>
+            <option value="30d">30 ngày qua</option>
+            <option value="custom">Tùy chọn ngày</option>
+          </select>
+        </label>
+        <label class="field-label">
+          <span>Từ ngày</span>
+          <input id="wooDateFrom" type="date" />
+        </label>
+        <label class="field-label">
+          <span>Đến ngày</span>
+          <input id="wooDateTo" type="date" />
+        </label>
+        <button id="btnLoadWoo" class="secondary" style="align-self: flex-end;">🔄 Lọc đơn chờ CK</button>
+      </div>
       <div class="row">
-        <button id="btnLoadWoo" class="secondary">🔄 Tải danh sách đơn chờ CK</button>
         <input id="wooManualOrderId" type="text" placeholder="Hoặc nhập ID đơn (VD: 1234)..." style="max-width: 230px;" />
         <button id="btnManualWooProcess" class="success">Chuyển sang Đang xử lý</button>
       </div>
@@ -279,6 +307,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const btnLoadWoo = document.getElementById('btnLoadWoo');
     const btnManualWooProcess = document.getElementById('btnManualWooProcess');
     const wooManualOrderId = document.getElementById('wooManualOrderId');
+    const wooRangePreset = document.getElementById('wooRangePreset');
+    const wooDateFrom = document.getElementById('wooDateFrom');
+    const wooDateTo = document.getElementById('wooDateTo');
 
     const dashboardSection = document.getElementById('dashboardSection');
     const wooSection = document.getElementById('wooSection');
@@ -363,6 +394,49 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       return n.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.') + 'đ';
     }
 
+    function formatOrderDateVn(order) {
+      const raw = order.dateCreatedGmt || order.dateCreated;
+      if (!raw) return 'Không rõ thời gian';
+      const hasTz = /(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(raw);
+      const parsed = new Date(hasTz ? raw : raw + 'Z');
+      if (Number.isNaN(parsed.getTime())) return raw;
+      return new Intl.DateTimeFormat('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour12: false,
+      }).format(parsed);
+    }
+
+    function formatDateInputVn(dateObj) {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(dateObj);
+      const get = (t) => parts.find((p) => p.type === t)?.value || '01';
+      return get('year') + '-' + get('month') + '-' + get('day');
+    }
+
+    function applyWooPreset(preset) {
+      if (preset === 'all') {
+        wooDateFrom.value = '';
+        wooDateTo.value = '';
+        return;
+      }
+      if (preset === 'custom') return;
+      const now = new Date();
+      const daysMap = { today: 0, '3d': 2, '7d': 6, '30d': 29 };
+      const offsetDays = daysMap[preset] ?? 0;
+      const from = new Date(now.getTime() - offsetDays * 24 * 60 * 60 * 1000);
+      wooDateFrom.value = formatDateInputVn(from);
+      wooDateTo.value = formatDateInputVn(now);
+    }
+
     async function markWooProcessing(orderId, triggerBtn) {
       if (triggerBtn) triggerBtn.disabled = true;
       showAlert('wooAlert', 'info', 'Đang chuyển đơn #' + orderId + ' sang trạng thái Đang xử lý...');
@@ -383,7 +457,14 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       btnLoadWoo.disabled = true;
       if (!keepAlert) showAlert('wooAlert', '', '');
       try {
-        const data = await apiFetch('/admin/woo/orders?status=on-hold,pending');
+        const params = new URLSearchParams({ status: 'on-hold,pending' });
+        if (wooDateFrom.value) {
+          params.set('after', new Date(wooDateFrom.value + 'T00:00:00+07:00').toISOString());
+        }
+        if (wooDateTo.value) {
+          params.set('before', new Date(wooDateTo.value + 'T23:59:59+07:00').toISOString());
+        }
+        const data = await apiFetch('/admin/woo/orders?' + params.toString());
         wooOrderList.innerHTML = '';
         if (!data.configured) {
           showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
@@ -393,7 +474,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         if (orders.length === 0) {
           const empty = document.createElement('div');
           empty.className = 'sub';
-          empty.textContent = 'Hiện không có đơn Website nào đang chờ xác nhận chuyển khoản.';
+          empty.textContent = 'Không có đơn Website nào đang chờ xác nhận chuyển khoản trong khoảng thời gian đã chọn.';
           wooOrderList.appendChild(empty);
           return;
         }
@@ -408,6 +489,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           title.className = 'woo-title';
           title.textContent = '#' + order.number + ' — ' + formatVndClient(order.total) + ' (' + order.status + ')';
           meta.appendChild(title);
+
+          const createdLine = document.createElement('div');
+          createdLine.textContent = '🕐 Ngày tạo: ' + formatOrderDateVn(order);
+          meta.appendChild(createdLine);
 
           const customer = document.createElement('div');
           customer.textContent = '👤 ' + order.customerName + (order.customerPhone ? ' — ' + order.customerPhone : '') + ' | 💳 ' + order.paymentMethodTitle;
@@ -506,6 +591,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
     btnCheck.addEventListener('click', () => void loadStatus());
     btnLoadWoo.addEventListener('click', () => void loadWooOrders(false));
+    wooRangePreset.addEventListener('change', () => {
+      applyWooPreset(wooRangePreset.value);
+      if (wooRangePreset.value !== 'custom') {
+        void loadWooOrders(false);
+      }
+    });
+    wooDateFrom.addEventListener('change', () => {
+      wooRangePreset.value = 'custom';
+    });
+    wooDateTo.addEventListener('change', () => {
+      wooRangePreset.value = 'custom';
+    });
     btnManualWooProcess.addEventListener('click', () => {
       const id = wooManualOrderId.value.trim().replace(/^#/, '');
       if (!/^\\d+$/.test(id)) {

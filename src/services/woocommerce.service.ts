@@ -241,6 +241,7 @@ export class WooCommerceService {
     statuses?: string[];
     perPage?: number;
     after?: string;
+    before?: string;
   }): Promise<WooOrderSummary[]> {
     const { siteUrl, authHeader } = this.requireApiCredentials();
     const statuses = options?.statuses?.length
@@ -255,6 +256,9 @@ export class WooCommerceService {
     url.searchParams.set('order', 'desc');
     if (options?.after) {
       url.searchParams.set('after', options.after);
+    }
+    if (options?.before) {
+      url.searchParams.set('before', options.before);
     }
 
     const response = await fetch(url, {
