@@ -308,7 +308,8 @@ export class ZaloService {
   constructor(options: ZaloServiceOptions) {
     this.storage = options.storage;
     this.logger = options.logger;
-    this.botToken = options.botToken?.trim() || undefined;
+    this.botToken =
+      options.botToken?.trim().replace(/^bot(?=\d+:)/i, '') || undefined;
     this.envBotChatId = options.botChatId?.trim() || undefined;
     this.botApiBaseUrl = (
       options.botApiBaseUrl?.trim() || 'https://bot-api.zaloplatforms.com'
@@ -1052,6 +1053,45 @@ export class ZaloService {
     }
   }
 
+  private splitBotMessageChunks(text: string, maxLen = 1900): string[] {
+    if (text.length <= maxLen) {
+      return [text];
+    }
+
+    const chunks: string[] = [];
+    const lines = text.split('\n');
+    let current = '';
+
+    for (const line of lines) {
+      if (line.length > maxLen) {
+        if (current) {
+          chunks.push(current.trimEnd());
+          current = '';
+        }
+        for (let i = 0; i < line.length; i += maxLen) {
+          chunks.push(line.slice(i, i + maxLen));
+        }
+        continue;
+      }
+
+      const candidate = current ? `${current}\n${line}` : line;
+      if (candidate.length > maxLen) {
+        if (current) {
+          chunks.push(current.trimEnd());
+        }
+        current = line;
+      } else {
+        current = candidate;
+      }
+    }
+
+    if (current.trim()) {
+      chunks.push(current.trimEnd());
+    }
+
+    return chunks;
+  }
+
   private async sendBotMessage(
     message: string,
     groupId?: string,
@@ -1081,75 +1121,87 @@ export class ZaloService {
     }
 
     const url = `${this.botApiBaseUrl}/bot${this.botToken}/sendMessage`;
+    const chunks = this.splitBotMessageChunks(trimmedMessage, 1900);
+    let lastMsgId = '';
 
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          chat_id: targetChatId,
-          text: trimmedMessage,
-        }),
-        signal: AbortSignal.timeout(ZALO_BOT_API_TIMEOUT_MS),
-      });
+      for (const chunk of chunks) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            chat_id: targetChatId,
+            text: chunk,
+          }),
+          signal: AbortSignal.timeout(ZALO_BOT_API_TIMEOUT_MS),
+        });
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        description?: string;
-        error_code?: number;
-        result?: {
-          message_id?: string | number;
+        const payload = (await response.json().catch(() => ({}))) as {
+          ok?: boolean;
+          description?: string;
+          error_code?: number;
+          result?: {
+            message_id?: string | number;
+          };
         };
-      };
 
-      if (!response.ok || payload.ok === false) {
-        const statusCode = payload.error_code ?? response.status;
-        const detail =
-          payload.description || `Zalo Bot API error (HTTP ${response.status})`;
+        if (!response.ok || payload.ok === false) {
+          const statusCode = payload.error_code ?? response.status;
+          const detail =
+            payload.description || `Zalo Bot API error (HTTP ${response.status})`;
 
-        if (response.status === 401 || response.status === 403 || statusCode === 401 || statusCode === 403) {
-          this.connected = false;
-          const sessionErr = new ZaloSessionError(
-            `Zalo Bot token invalid or unauthorized: ${detail}`,
+          if (
+            response.status === 401 ||
+            response.status === 403 ||
+            statusCode === 401 ||
+            statusCode === 403
+          ) {
+            this.connected = false;
+            const sessionErr = new ZaloSessionError(
+              `Zalo Bot token invalid or unauthorized: ${detail}`,
+            );
+            void this.sendFallbackAlert(
+              'Zalo Bot token rejected while sending message',
+              sessionErr,
+            );
+            throw sessionErr;
+          }
+
+          if (response.status === 429 || response.status >= 500) {
+            const transientErr = new Error(
+              `Zalo Bot API temporary error (${response.status}): ${detail}`,
+            ) as Error & { code?: number };
+            transientErr.code = response.status;
+            throw transientErr;
+          }
+
+          throw new ZaloPermanentError(
+            `Zalo Bot API rejected message: ${detail}`,
           );
-          void this.sendFallbackAlert(
-            'Zalo Bot token rejected while sending message',
-            sessionErr,
-          );
-          throw sessionErr;
         }
 
-        if (response.status === 429 || response.status >= 500) {
-          const transientErr = new Error(
-            `Zalo Bot API temporary error (${response.status}): ${detail}`,
-          ) as Error & { code?: number };
-          transientErr.code = response.status;
-          throw transientErr;
+        if (payload.result?.message_id !== undefined) {
+          lastMsgId = String(payload.result.message_id);
         }
-
-        throw new ZaloPermanentError(`Zalo Bot API rejected message: ${detail}`);
       }
 
       this.connected = true;
-      const msgId =
-        payload.result?.message_id !== undefined
-          ? String(payload.result.message_id)
-          : '';
 
       this.logger.info(
         {
           mode: 'bot',
           chatId: targetChatId,
-          msgId: msgId || null,
+          msgId: lastMsgId || null,
+          chunkCount: chunks.length,
         },
         'Sent Zalo Bot group message',
       );
 
       return {
-        message: { msgId },
+        message: { msgId: lastMsgId },
         attachment: [],
       } as unknown as SendMessageResponse;
     } catch (err) {

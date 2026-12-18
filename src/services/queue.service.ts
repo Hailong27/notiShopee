@@ -20,6 +20,7 @@ export interface EnqueueJobOptions {
   dryRun?: boolean;
   meta?: Record<string, unknown>;
   onSuccess?: () => Promise<void> | void;
+  onError?: (err: unknown) => Promise<void> | void;
   onFinally?: () => Promise<void> | void;
 }
 
@@ -32,6 +33,7 @@ export interface QueueJob {
   dryRun?: boolean;
   meta?: Record<string, unknown>;
   onSuccess?: () => Promise<void> | void;
+  onError?: (err: unknown) => Promise<void> | void;
   onFinally?: () => Promise<void> | void;
   enqueuedAt: number;
   attempts: number;
@@ -111,6 +113,7 @@ export class QueueService {
       dryRun: options?.dryRun,
       meta: options?.meta,
       onSuccess: options?.onSuccess,
+      onError: options?.onError,
       onFinally: options?.onFinally,
       enqueuedAt: Date.now(),
       attempts: 0,
@@ -128,6 +131,7 @@ export class QueueService {
       dryRun: options?.dryRun,
       meta: options?.meta,
       onSuccess: options?.onSuccess,
+      onError: options?.onError,
       onFinally: options?.onFinally,
       enqueuedAt: Date.now(),
       attempts: 0,
@@ -382,6 +386,16 @@ export class QueueService {
             },
             'Dropping Zalo message job after permanent error or exhausted retries',
           );
+          if (job.onError) {
+            try {
+              await job.onError(err);
+            } catch (errorHookErr) {
+              this.logger.warn(
+                { err: errorHookErr, jobId: job.id },
+                'Error running job onError callback',
+              );
+            }
+          }
           return false;
         }
 

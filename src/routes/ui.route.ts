@@ -271,10 +271,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         </label>
         <button id="btnLoadWoo" class="secondary" style="align-self: flex-end;">🔄 Lọc đơn chờ CK</button>
       </div>
-      <div class="row">
-        <input id="wooManualOrderId" type="text" placeholder="Hoặc nhập ID đơn (VD: 1234)..." style="max-width: 230px;" />
-        <button id="btnManualWooProcess" class="success">Chuyển sang Đang xử lý</button>
-      </div>
       <div id="wooAlert" class="alert"></div>
       <div id="wooOrderList" class="woo-list"></div>
     </div>
@@ -321,8 +317,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const btnStartQr = document.getElementById('btnStartQr');
     const btnCancelQr = document.getElementById('btnCancelQr');
     const btnLoadWoo = document.getElementById('btnLoadWoo');
-    const btnManualWooProcess = document.getElementById('btnManualWooProcess');
-    const wooManualOrderId = document.getElementById('wooManualOrderId');
     const wooRangePreset = document.getElementById('wooRangePreset');
     const wooDateFrom = document.getElementById('wooDateFrom');
     const wooDateTo = document.getElementById('wooDateTo');
@@ -412,7 +406,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('statWatch').textContent = String(data.monitor?.watchingProcessedCount ?? 0);
         document.getElementById('statDelivered').textContent = String(data.monitor?.pendingDeliveredCount ?? 0);
         if (data.woo?.configured) {
-          void loadWooOrders();
+          if (!wooOrderList.children.length) {
+            showAlert('wooAlert', 'info', 'Chọn khoảng thời gian rồi bấm "🔄 Lọc đơn chờ CK" để tải danh sách đơn từ WordPress.');
+          }
         } else {
           wooOrderList.innerHTML = '';
           showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
@@ -711,26 +707,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     btnLoadWoo.addEventListener('click', () => void loadWooOrders(false));
     wooRangePreset.addEventListener('change', () => {
       applyWooPreset(wooRangePreset.value);
-      if (wooRangePreset.value !== 'custom') {
-        void loadWooOrders(false);
-      }
     });
     wooDateFrom.addEventListener('change', () => {
       wooRangePreset.value = 'custom';
     });
     wooDateTo.addEventListener('change', () => {
       wooRangePreset.value = 'custom';
-    });
-    btnManualWooProcess.addEventListener('click', () => {
-      const id = wooManualOrderId.value.trim().replace(/^#/, '');
-      if (!/^\\d+$/.test(id)) {
-        showAlert('wooAlert', 'err', 'Vui lòng nhập ID đơn hàng hợp lệ (chỉ gồm số, VD: 1234).');
-        return;
-      }
-      void markWooProcessing(id, btnManualWooProcess).then(() => {
-        wooManualOrderId.value = '';
-        btnManualWooProcess.disabled = false;
-      });
     });
     btnRefresh.addEventListener('click', () => {
       showAlert('actionAlert', '', '');
@@ -753,7 +735,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       try {
         const res = await apiFetch('/admin/orders/run-digest', {
           method: 'POST',
-          body: JSON.stringify({ force: true }),
+          body: JSON.stringify({ force: true, waitForDelivery: true }),
         });
         const d = res.digest || {};
         const syncNote = d.pancakeSync?.error

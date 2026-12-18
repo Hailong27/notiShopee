@@ -57,6 +57,7 @@ const runDigestBodySchema = z
     force: z.boolean().optional(),
     useMock: z.boolean().optional(),
     dryRun: z.boolean().optional(),
+    waitForDelivery: z.boolean().optional(),
   })
   .optional();
 
@@ -266,7 +267,18 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       force: Boolean(parsed?.force),
       useMock: allowNonProdFlags && Boolean(parsed?.useMock),
       dryRun: allowNonProdFlags && Boolean(parsed?.dryRun),
+      waitForDelivery: Boolean(parsed?.waitForDelivery),
     });
+
+    if (result.status === 'failed') {
+      return reply.code(502).send({
+        statusCode: 502,
+        error: 'Bad Gateway',
+        message:
+          result.deliveryError || 'Gửi báo cáo vào nhóm Zalo thất bại.',
+        digest: result,
+      });
+    }
 
     return reply.code(200).send({
       status: 'ok',

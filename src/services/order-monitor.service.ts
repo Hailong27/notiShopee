@@ -66,9 +66,10 @@ export interface OrderMonitorStatus {
 }
 
 export interface RunDigestResult {
-  status: 'enqueued' | 'empty' | 'locked' | 'slot_already_sent';
+  status: 'enqueued' | 'sent' | 'failed' | 'empty' | 'locked' | 'slot_already_sent';
   jobId?: string;
   slotId?: string;
+  deliveryError?: string;
   deliveredCount: number;
   stuckCount: number;
   wooProcessingCount: number;
@@ -369,6 +370,7 @@ export class OrderMonitorService {
     force?: boolean;
     useMock?: boolean;
     dryRun?: boolean;
+    waitForDelivery?: boolean;
     nowMs?: number;
   }): Promise<RunDigestResult> {
     const nowMs = options?.nowMs ?? Date.now();
@@ -570,6 +572,19 @@ export class OrderMonitorService {
       }
 
       const alertedStuckSns = confirmedStuckEntries.map((s) => s.orderSn);
+      let resolveDelivery: ((outcome: { ok: boolean; error?: string }) => void) | null = null;
+      const deliveryPromise = options?.waitForDelivery
+        ? new Promise<{ ok: boolean; error?: string }>((resolve) => {
+            resolveDelivery = resolve;
+          })
+        : null;
+      let deliverySettled = false;
+      const settleDelivery = (outcome: { ok: boolean; error?: string }) => {
+        if (!deliverySettled) {
+          deliverySettled = true;
+          resolveDelivery?.(outcome);
+        }
+      };
 
       const jobId = this.queue.enqueue(digestMessage, undefined, {
         dryRun: options?.dryRun,
@@ -581,6 +596,7 @@ export class OrderMonitorService {
           wooProcessingCount: wooProcessingOrders.length,
         },
         onSuccess: async () => {
+          settleDelivery({ ok: true });
           // 1. Prune only delivered items older than rolling window (retain orders from last 7 days)
           const latestDelivered =
             (await this.storage.get<DeliveredDigestEntry[]>(
@@ -635,12 +651,38 @@ export class OrderMonitorService {
             );
           }
         },
+        onError: (err) => {
+          settleDelivery({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        },
         onFinally: async () => {
+          settleDelivery({
+            ok: false,
+            error: 'Gửi tin nhắn Zalo không thành công (hàng đợi đã dừng hoặc bị hủy).',
+          });
           await this.storage.del(DIGEST_RUN_LOCK_KEY);
         },
       });
 
       lockOwnedByQueue = true;
+
+      if (deliveryPromise) {
+        const outcome = await deliveryPromise;
+        return {
+          status: outcome.ok ? 'sent' : 'failed',
+          jobId,
+          slotId,
+          deliveryError: outcome.error,
+          deliveredCount: deliveredBatch.length,
+          stuckCount: confirmedStuckEntries.length,
+          wooProcessingCount: wooProcessingOrders.length,
+          removedNonStuckCount,
+          pancakeSync,
+          wooSync,
+        };
+      }
 
       return {
         status: 'enqueued',
