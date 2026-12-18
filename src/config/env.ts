@@ -188,6 +188,18 @@ const envSchema = z
     // Optional Render API auto-sync for ZALO_CREDENTIALS_B64 (RENDER_SERVICE_ID is auto-injected by Render)
     RENDER_API_KEY: optionalString(),
     RENDER_SERVICE_ID: optionalString(),
+
+    // WordPress / WooCommerce Webhook & REST API v3 integration
+    WOO_SITE_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .url()
+        .transform((url) => url.replace(/\/+$/, ''))
+        .optional(),
+    ),
+    WOO_CONSUMER_KEY: optionalString(),
+    WOO_CONSUMER_SECRET: optionalString(),
+    WOO_WEBHOOK_SECRET: optionalString(),
   })
   .refine((data) => data.ZALO_MAX_DELAY_MS >= data.ZALO_MIN_DELAY_MS, {
     message:

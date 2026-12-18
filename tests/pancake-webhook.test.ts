@@ -104,7 +104,7 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
         order_sources_name: 'Shopee - Tota Men Mộc An 2',
         total_price_after_sub_discount: 320000,
         note: 'Gói cẩn thận chai thủy tinh',
-        inserted_at: '2026-12-09T03:00:00Z',
+        inserted_at: new Date().toISOString(),
         items: [
           {
             quantity: 2,

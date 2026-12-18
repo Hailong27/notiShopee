@@ -9,11 +9,13 @@ import { healthRoute } from './routes/health.route.js';
 import { pancakeRoute } from './routes/pancake.route.js';
 import { uiRoute } from './routes/ui.route.js';
 import { webhookRoute } from './routes/webhook.route.js';
+import { woocommerceRoute } from './routes/woocommerce.route.js';
 import { OrderMonitorService } from './services/order-monitor.service.js';
 import { PancakeService } from './services/pancake.service.js';
 import { QueueService } from './services/queue.service.js';
 import { ShopeeService } from './services/shopee.service.js';
 import { StorageService } from './services/storage.service.js';
+import { WooCommerceService } from './services/woocommerce.service.js';
 import { ZaloService } from './services/zalo.service.js';
 
 declare module 'fastify' {
@@ -22,6 +24,7 @@ declare module 'fastify' {
     zalo: ZaloService;
     shopee: ShopeeService;
     pancake: PancakeService;
+    woo: WooCommerceService;
     queue: QueueService;
     orderMonitor: OrderMonitorService;
   }
@@ -32,6 +35,7 @@ export interface BuildAppOptions {
   zalo?: ZaloService;
   shopee?: ShopeeService;
   pancake?: PancakeService;
+  woo?: WooCommerceService;
   queue?: QueueService;
   orderMonitor?: OrderMonitorService;
   enableScheduler?: boolean;
@@ -57,6 +61,9 @@ const REDACT_PATHS = [
   'PANCAKE_WEBHOOK_SECRET',
   'PANCAKE_API_KEY',
   'RENDER_API_KEY',
+  'WOO_CONSUMER_KEY',
+  'WOO_CONSUMER_SECRET',
+  'WOO_WEBHOOK_SECRET',
   'x-admin-secret',
   'x-api-key',
   'x-pancake-secret',
@@ -149,6 +156,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       shopeeOnly: options.pancakeShopeeOnly ?? env.PANCAKE_SHOPEE_ONLY,
     });
 
+  const woo =
+    options.woo ??
+    new WooCommerceService({
+      logger: app.log.child({ module: 'woocommerce' }),
+      siteUrl: env.WOO_SITE_URL,
+      consumerKey: env.WOO_CONSUMER_KEY,
+      consumerSecret: env.WOO_CONSUMER_SECRET,
+      webhookSecret: env.WOO_WEBHOOK_SECRET,
+    });
+
   const queue =
     options.queue ??
     new QueueService({
@@ -183,6 +200,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.decorate('zalo', zalo);
   app.decorate('shopee', shopee);
   app.decorate('pancake', pancake);
+  app.decorate('woo', woo);
   app.decorate('queue', queue);
   app.decorate('orderMonitor', orderMonitor);
 
@@ -235,11 +253,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     enableWaybillPdf,
     orderLinkTemplate,
   });
+  app.register(woocommerceRoute, {
+    storage,
+    woo,
+    queue,
+    nodeEnv: env.NODE_ENV,
+  });
   app.register(adminRoute, {
     adminSecret: adminSecret || undefined,
     storage,
     zalo,
     shopee,
+    woo,
     queue,
     orderMonitor,
     nodeEnv: env.NODE_ENV,

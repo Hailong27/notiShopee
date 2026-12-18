@@ -6,6 +6,10 @@ import type { QueueService } from '../services/queue.service.js';
 import type { ShopeeService } from '../services/shopee.service.js';
 import type { StorageService } from '../services/storage.service.js';
 import {
+  WooCommerceApiError,
+  type WooCommerceService,
+} from '../services/woocommerce.service.js';
+import {
   decodeZaloCredentials,
   ZaloPermanentError,
   ZaloSessionError,
@@ -18,6 +22,7 @@ export interface AdminRouteOptions {
   storage: StorageService;
   zalo: ZaloService;
   shopee: ShopeeService;
+  woo: WooCommerceService;
   queue: QueueService;
   orderMonitor: OrderMonitorService;
   nodeEnv: 'development' | 'production' | 'test';
@@ -51,6 +56,14 @@ const runDigestBodySchema = z
   })
   .optional();
 
+const wooStatusBodySchema = z
+  .object({
+    status: z
+      .enum(['processing', 'on-hold', 'pending', 'completed', 'cancelled'])
+      .default('processing'),
+  })
+  .optional();
+
 function verifyAdminSecret(provided: string, expected: string): boolean {
   const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
   const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
@@ -66,6 +79,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     storage,
     zalo,
     shopee,
+    woo,
     queue,
     orderMonitor,
     nodeEnv,
@@ -234,6 +248,82 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     });
   });
 
+  app.get('/admin/woo/orders', async (request, reply) => {
+    if (!woo.isApiConfigured()) {
+      return reply.code(200).send({
+        status: 'ok',
+        configured: false,
+        orders: [],
+      });
+    }
+
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const rawStatus =
+      typeof query.status === 'string' && query.status.trim()
+        ? query.status.trim()
+        : 'on-hold,pending';
+    const statuses = rawStatus
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    try {
+      const orders = await woo.listOrders({ statuses, perPage: 20 });
+      return reply.code(200).send({
+        status: 'ok',
+        configured: true,
+        orders,
+      });
+    } catch (err) {
+      const statusCode =
+        err instanceof WooCommerceApiError && err.statusCode
+          ? err.statusCode >= 500
+            ? 502
+            : err.statusCode
+          : 502;
+      return reply.code(statusCode).send({
+        statusCode,
+        error: 'WooCommerce API Error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch WooCommerce orders',
+      });
+    }
+  });
+
+  app.post('/admin/woo/orders/:orderId/status', async (request, reply) => {
+    const { orderId } = request.params as { orderId: string };
+    const parsed = wooStatusBodySchema.parse(request.body);
+    const nextStatus = parsed?.status ?? 'processing';
+
+    try {
+      const order = await woo.updateOrderStatus(orderId, nextStatus);
+      return reply.code(200).send({
+        status: 'ok',
+        message: `Đã chuyển đơn #${order.number} sang trạng thái ${order.status}`,
+        order,
+      });
+    } catch (err) {
+      const statusCode =
+        err instanceof WooCommerceApiError && err.statusCode
+          ? err.statusCode === 503
+            ? 503
+            : err.statusCode === 400
+              ? 400
+              : 502
+          : 502;
+      return reply.code(statusCode).send({
+        statusCode,
+        error: 'WooCommerce API Error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update WooCommerce order status',
+      });
+    }
+  });
+
   app.get('/admin/status', async (_request, reply) => {
     const [shopeeTokens, monitor] = await Promise.all([
       shopee.getTokenStatus(),
@@ -256,6 +346,10 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
         tokens: shopeeTokens,
         notifyStatuses,
         skipSignatureVerify,
+      },
+      woo: {
+        configured: woo.isApiConfigured(),
+        siteUrl: woo.siteUrl ?? null,
       },
       monitor,
       timestamp: new Date().toISOString(),

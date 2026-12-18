@@ -155,6 +155,35 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     .alert.info { background: rgba(59,130,246,0.16); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
     .alert.ok { background: rgba(34,197,94,0.16); color: #86efac; border: 1px solid rgba(34,197,94,0.35); }
     .alert.err { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+    .woo-list {
+      margin-top: 12px;
+      display: grid;
+      gap: 10px;
+    }
+    .woo-item {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .woo-meta {
+      flex: 1;
+      min-width: 220px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .woo-meta .woo-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 2px;
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -208,8 +237,22 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       <div id="actionAlert" class="alert"></div>
     </div>
 
+    <div id="wooSection" class="card hidden">
+      <h2>3. Đơn hàng Website (WooCommerce) — Xác nhận chuyển khoản</h2>
+      <p class="sub" style="margin-bottom: 12px;">
+        Danh sách đơn đang <strong>Tạm giữ / Chờ thanh toán</strong> trên WordPress. Sau khi kiểm tra tài khoản ngân hàng đã nhận tiền, bấm 1 nút để chuyển sang <strong>Đang xử lý</strong>.
+      </p>
+      <div class="row">
+        <button id="btnLoadWoo" class="secondary">🔄 Tải danh sách đơn chờ CK</button>
+        <input id="wooManualOrderId" type="text" placeholder="Hoặc nhập ID đơn (VD: 1234)..." style="max-width: 230px;" />
+        <button id="btnManualWooProcess" class="success">Chuyển sang Đang xử lý</button>
+      </div>
+      <div id="wooAlert" class="alert"></div>
+      <div id="wooOrderList" class="woo-list"></div>
+    </div>
+
     <div id="qrSection" class="card hidden">
-      <h2>3. Quét mã QR gia hạn phiên Zalo</h2>
+      <h2>4. Quét mã QR gia hạn phiên Zalo</h2>
       <p class="sub" style="margin-bottom: 12px;">
         Bấm nút bên dưới để tạo mã QR mới, mở app Zalo trên điện thoại quét mã rồi bấm <strong>Đăng nhập</strong>.
       </p>
@@ -233,8 +276,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const btnRefresh = document.getElementById('btnRefresh');
     const btnStartQr = document.getElementById('btnStartQr');
     const btnCancelQr = document.getElementById('btnCancelQr');
+    const btnLoadWoo = document.getElementById('btnLoadWoo');
+    const btnManualWooProcess = document.getElementById('btnManualWooProcess');
+    const wooManualOrderId = document.getElementById('wooManualOrderId');
 
     const dashboardSection = document.getElementById('dashboardSection');
+    const wooSection = document.getElementById('wooSection');
+    const wooOrderList = document.getElementById('wooOrderList');
     const qrSection = document.getElementById('qrSection');
     const qrBox = document.getElementById('qrBox');
     const qrImg = document.getElementById('qrImg');
@@ -283,6 +331,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         sessionStorage.setItem('noti_admin_secret', secret);
         showAlert('authAlert', 'ok', 'Xác thực thành công!');
         dashboardSection.classList.remove('hidden');
+        wooSection.classList.remove('hidden');
         qrSection.classList.remove('hidden');
 
         const statZalo = document.getElementById('statZalo');
@@ -293,12 +342,97 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         document.getElementById('statQueue').textContent = String(data.queue?.length ?? 0);
         document.getElementById('statWatch').textContent = String(data.monitor?.watchingProcessedCount ?? 0);
         document.getElementById('statDelivered').textContent = String(data.monitor?.pendingDeliveredCount ?? 0);
+        if (data.woo?.configured) {
+          void loadWooOrders();
+        } else {
+          wooOrderList.innerHTML = '';
+          showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
+        }
         return true;
       } catch (err) {
         showAlert('authAlert', 'err', 'Lỗi xác thực: ' + err.message);
         dashboardSection.classList.add('hidden');
+        wooSection.classList.add('hidden');
         qrSection.classList.add('hidden');
         return false;
+      }
+    }
+
+    function formatVndClient(amount) {
+      const n = Math.round(Number(amount) || 0);
+      return n.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.') + 'đ';
+    }
+
+    async function markWooProcessing(orderId, triggerBtn) {
+      if (triggerBtn) triggerBtn.disabled = true;
+      showAlert('wooAlert', 'info', 'Đang chuyển đơn #' + orderId + ' sang trạng thái Đang xử lý...');
+      try {
+        const res = await apiFetch('/admin/woo/orders/' + encodeURIComponent(orderId) + '/status', {
+          method: 'POST',
+          body: JSON.stringify({ status: 'processing' }),
+        });
+        showAlert('wooAlert', 'ok', '✅ ' + (res.message || ('Đã chuyển đơn #' + orderId + ' sang Đang xử lý!')));
+        await loadWooOrders(true);
+      } catch (err) {
+        showAlert('wooAlert', 'err', '❌ Lỗi cập nhật đơn #' + orderId + ': ' + err.message);
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    async function loadWooOrders(keepAlert = false) {
+      btnLoadWoo.disabled = true;
+      if (!keepAlert) showAlert('wooAlert', '', '');
+      try {
+        const data = await apiFetch('/admin/woo/orders?status=on-hold,pending');
+        wooOrderList.innerHTML = '';
+        if (!data.configured) {
+          showAlert('wooAlert', 'info', 'Chưa cấu hình WOO_SITE_URL / WOO_CONSUMER_KEY / WOO_CONSUMER_SECRET trên Render.');
+          return;
+        }
+        const orders = data.orders || [];
+        if (orders.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'sub';
+          empty.textContent = 'Hiện không có đơn Website nào đang chờ xác nhận chuyển khoản.';
+          wooOrderList.appendChild(empty);
+          return;
+        }
+        for (const order of orders) {
+          const row = document.createElement('div');
+          row.className = 'woo-item';
+
+          const meta = document.createElement('div');
+          meta.className = 'woo-meta';
+
+          const title = document.createElement('div');
+          title.className = 'woo-title';
+          title.textContent = '#' + order.number + ' — ' + formatVndClient(order.total) + ' (' + order.status + ')';
+          meta.appendChild(title);
+
+          const customer = document.createElement('div');
+          customer.textContent = '👤 ' + order.customerName + (order.customerPhone ? ' — ' + order.customerPhone : '') + ' | 💳 ' + order.paymentMethodTitle;
+          meta.appendChild(customer);
+
+          if (order.items && order.items.length > 0) {
+            const itemsLine = document.createElement('div');
+            const summary = order.items.slice(0, 2).map((i) => i.name + ' x' + i.quantity).join(', ');
+            itemsLine.textContent = '📋 ' + summary + (order.items.length > 2 ? ' (+' + (order.items.length - 2) + ' SP)' : '');
+            meta.appendChild(itemsLine);
+          }
+
+          const btn = document.createElement('button');
+          btn.className = 'success';
+          btn.textContent = '✅ Đã nhận tiền → Đang xử lý';
+          btn.addEventListener('click', () => void markWooProcessing(order.id, btn));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          wooOrderList.appendChild(row);
+        }
+      } catch (err) {
+        showAlert('wooAlert', 'err', '❌ Không tải được đơn Website: ' + err.message);
+      } finally {
+        btnLoadWoo.disabled = false;
       }
     }
 
@@ -371,6 +505,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     }
 
     btnCheck.addEventListener('click', () => void loadStatus());
+    btnLoadWoo.addEventListener('click', () => void loadWooOrders(false));
+    btnManualWooProcess.addEventListener('click', () => {
+      const id = wooManualOrderId.value.trim().replace(/^#/, '');
+      if (!/^\\d+$/.test(id)) {
+        showAlert('wooAlert', 'err', 'Vui lòng nhập ID đơn hàng hợp lệ (chỉ gồm số, VD: 1234).');
+        return;
+      }
+      void markWooProcessing(id, btnManualWooProcess).then(() => {
+        wooManualOrderId.value = '';
+        btnManualWooProcess.disabled = false;
+      });
+    });
     btnRefresh.addEventListener('click', () => {
       showAlert('actionAlert', '', '');
       void loadStatus();

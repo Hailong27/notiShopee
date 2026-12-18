@@ -143,7 +143,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     });
 
     try {
-      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0); // 17:00 VN
+      const nowMs = Date.now();
 
       // Record 2 delivered orders within last 7 days + 1 duplicate + 1 old order (> 7 days, must be pruned!)
       await monitor.recordDeliveredOrder({

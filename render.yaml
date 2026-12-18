@@ -96,3 +96,13 @@ services:
       # Optional: Auto-update ZALO_CREDENTIALS_B64 in Render Env after Web QR login
       - key: RENDER_API_KEY
         sync: false
+
+      # WordPress / WooCommerce Webhook & REST API v3
+      - key: WOO_SITE_URL
+        sync: false
+      - key: WOO_CONSUMER_KEY
+        sync: false
+      - key: WOO_CONSUMER_SECRET
+        sync: false
+      - key: WOO_WEBHOOK_SECRET
+        sync: false
