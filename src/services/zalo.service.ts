@@ -15,12 +15,33 @@ import { z } from 'zod';
 import type { StorageService } from './storage.service.js';
 
 export const ZALO_CREDENTIALS_STORAGE_KEY = 'zalo:credentials';
+export const ZALO_BOT_CHAT_ID_STORAGE_KEY = 'zalo:bot:chat_id';
+export const ZALO_BOT_DISCOVERED_CHATS_KEY = 'zalo:bot:discovered_chats';
 
 const ALERT_COOLDOWN_MS = 60_000;
 const FALLBACK_WEBHOOK_TIMEOUT_MS = 8_000;
 const ZALO_ATTACHMENT_UPLOAD_TIMEOUT_MS = 45_000;
+const ZALO_BOT_API_TIMEOUT_MS = 15_000;
+const ZALO_BOT_UPDATES_TIMEOUT_MS = 6_000;
 const RENDER_API_TIMEOUT_MS = 12_000;
 const MAX_QR_EXPIRE_RETRIES = 2;
+const MAX_DISCOVERED_BOT_CHATS = 20;
+
+export type ZaloMode = 'bot' | 'personal';
+
+export interface ZaloBotInfo {
+  id: string;
+  name: string;
+  username?: string;
+}
+
+export interface DiscoveredBotChat {
+  chatId: string;
+  chatType: string;
+  lastSender?: string;
+  lastText?: string;
+  lastSeenAt: string;
+}
 
 export type ZaloQrSessionState =
   | 'idle'
@@ -89,6 +110,9 @@ export class ZaloPermanentError extends Error {
 export interface ZaloServiceOptions {
   storage: StorageService;
   logger: FastifyBaseLogger;
+  botToken?: string;
+  botChatId?: string;
+  botApiBaseUrl?: string;
   credentialsB64?: string;
   defaultGroupId?: string;
   fallbackWebhookUrl?: string;
@@ -252,6 +276,10 @@ export function decodeZaloCredentials(b64: string): Credentials {
 export class ZaloService {
   private readonly storage: StorageService;
   private readonly logger: FastifyBaseLogger;
+  private readonly botToken?: string;
+  private readonly envBotChatId?: string;
+  private readonly botApiBaseUrl: string;
+  private readonly mode: ZaloMode;
   private readonly envCredentialsB64?: string;
   private readonly defaultGroupId?: string;
   private readonly fallbackWebhookUrl?: string;
@@ -261,6 +289,8 @@ export class ZaloService {
   private api: API | null = null;
   private connected = false;
   private lastAlertAt = 0;
+  private runtimeBotChatId?: string;
+  private botInfo: ZaloBotInfo | null = null;
 
   private qrSessionId = 0;
   private qrAbortAction: (() => unknown) | null = null;
@@ -278,6 +308,12 @@ export class ZaloService {
   constructor(options: ZaloServiceOptions) {
     this.storage = options.storage;
     this.logger = options.logger;
+    this.botToken = options.botToken?.trim() || undefined;
+    this.envBotChatId = options.botChatId?.trim() || undefined;
+    this.botApiBaseUrl = (
+      options.botApiBaseUrl?.trim() || 'https://bot-api.zaloplatforms.com'
+    ).replace(/\/+$/, '');
+    this.mode = this.botToken ? 'bot' : 'personal';
     this.envCredentialsB64 = options.credentialsB64;
     this.defaultGroupId = options.defaultGroupId;
     this.fallbackWebhookUrl = options.fallbackWebhookUrl;
@@ -285,7 +321,30 @@ export class ZaloService {
     this.renderServiceId = options.renderServiceId;
   }
 
+  public getMode(): ZaloMode {
+    return this.mode;
+  }
+
+  public getBotInfo(): ZaloBotInfo | null {
+    return this.botInfo ? { ...this.botInfo } : null;
+  }
+
+  public getActiveBotChatId(): string | null {
+    return this.runtimeBotChatId ?? this.envBotChatId ?? null;
+  }
+
+  public hasDefaultTarget(): boolean {
+    return this.mode === 'bot'
+      ? Boolean(this.getActiveBotChatId())
+      : Boolean(this.defaultGroupId);
+  }
+
   public async init(): Promise<void> {
+    if (this.mode === 'bot') {
+      await this.initBotMode();
+      return;
+    }
+
     let storedCredentials: string | null = null;
 
     try {
@@ -306,7 +365,7 @@ export class ZaloService {
       this.api = null;
       this.connected = false;
       this.logger.warn(
-        'ZALO_CREDENTIALS_B64 is not configured; server started with zaloConnected=false',
+        'Neither ZALO_BOT_TOKEN nor ZALO_CREDENTIALS_B64 is configured; server started with zaloConnected=false',
       );
       return;
     }
@@ -319,7 +378,287 @@ export class ZaloService {
   }
 
   public isConnected(): boolean {
+    if (this.mode === 'bot') {
+      return this.connected && Boolean(this.botToken);
+    }
     return this.connected && this.api !== null;
+  }
+
+  private async initBotMode(): Promise<void> {
+    try {
+      const storedChatId = await this.storage.get<string>(
+        ZALO_BOT_CHAT_ID_STORAGE_KEY,
+      );
+      if (storedChatId && storedChatId.trim()) {
+        this.runtimeBotChatId = storedChatId.trim();
+      }
+    } catch (err) {
+      this.logger.warn(
+        { err },
+        'Failed to read ZALO_BOT_CHAT_ID from storage; falling back to env',
+      );
+    }
+
+    if (!this.botToken) {
+      this.connected = false;
+      return;
+    }
+
+    const url = `${this.botApiBaseUrl}/bot${this.botToken}/getMe`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: '{}',
+        signal: AbortSignal.timeout(ZALO_BOT_API_TIMEOUT_MS),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        description?: string;
+        error_code?: number;
+        result?: Record<string, unknown>;
+      };
+
+      if (!response.ok || payload.ok === false) {
+        this.connected = false;
+        const reason =
+          payload.description || `Zalo Bot getMe failed (HTTP ${response.status})`;
+        this.logger.error(
+          { status: response.status, errorCode: payload.error_code },
+          `Zalo Bot authentication failed: ${reason}`,
+        );
+        await this.sendFallbackAlert(
+          'Zalo Bot getMe failed on server startup',
+          new Error(reason),
+          true,
+        );
+        return;
+      }
+
+      const result = payload.result ?? {};
+      this.botInfo = {
+        id: String(result.id ?? result.bot_id ?? ''),
+        name: String(
+          result.display_name ??
+            result.account_name ??
+            result.first_name ??
+            result.name ??
+            'Zalo Bot',
+        ),
+        username:
+          typeof result.username === 'string' ? result.username : undefined,
+      };
+      this.connected = true;
+      this.lastAlertAt = 0;
+
+      this.logger.info(
+        {
+          mode: 'bot',
+          botId: this.botInfo.id,
+          botName: this.botInfo.name,
+          chatIdConfigured: Boolean(this.getActiveBotChatId()),
+        },
+        'Connected to Official Zalo Bot API',
+      );
+    } catch (err) {
+      this.connected = false;
+      this.logger.error(
+        { err },
+        'Failed to reach Official Zalo Bot API during startup; continuing without crashing server',
+      );
+      await this.sendFallbackAlert(
+        'Zalo Bot API unreachable on server startup',
+        err,
+        true,
+      );
+    }
+  }
+
+  public async recordDiscoveredBotChat(chat: {
+    chatId: string;
+    chatType?: string;
+    lastSender?: string;
+    lastText?: string;
+    lastSeenAt?: string;
+  }): Promise<DiscoveredBotChat[]> {
+    const trimmedId = chat.chatId.trim();
+    if (!trimmedId) {
+      return [];
+    }
+
+    const entry: DiscoveredBotChat = {
+      chatId: trimmedId,
+      chatType: (chat.chatType || (trimmedId.startsWith('zgr-') ? 'GROUP' : 'PRIVATE')).toUpperCase(),
+      lastSender: chat.lastSender?.trim() || undefined,
+      lastText: chat.lastText?.trim().slice(0, 120) || undefined,
+      lastSeenAt: chat.lastSeenAt || new Date().toISOString(),
+    };
+
+    const existing =
+      (await this.storage.get<DiscoveredBotChat[]>(
+        ZALO_BOT_DISCOVERED_CHATS_KEY,
+      )) ?? [];
+
+    const byId = new Map<string, DiscoveredBotChat>();
+    for (const item of existing) {
+      if (item && typeof item.chatId === 'string') {
+        byId.set(item.chatId, item);
+      }
+    }
+    byId.set(entry.chatId, entry);
+
+    const merged = Array.from(byId.values())
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .slice(0, MAX_DISCOVERED_BOT_CHATS);
+
+    await this.storage.set(ZALO_BOT_DISCOVERED_CHATS_KEY, merged);
+    return merged;
+  }
+
+  public async getDiscoveredBotChats(): Promise<DiscoveredBotChat[]> {
+    let chats =
+      (await this.storage.get<DiscoveredBotChat[]>(
+        ZALO_BOT_DISCOVERED_CHATS_KEY,
+      )) ?? [];
+
+    if (this.mode === 'bot' && this.botToken) {
+      const polled = await this.pollBotUpdatesForChats();
+      if (polled.length > 0) {
+        const byId = new Map<string, DiscoveredBotChat>();
+        for (const item of chats) {
+          if (item?.chatId) {
+            byId.set(item.chatId, item);
+          }
+        }
+        for (const item of polled) {
+          byId.set(item.chatId, item);
+        }
+        chats = Array.from(byId.values())
+          .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+          .slice(0, MAX_DISCOVERED_BOT_CHATS);
+
+        try {
+          await this.storage.set(ZALO_BOT_DISCOVERED_CHATS_KEY, chats);
+        } catch (err) {
+          this.logger.warn(
+            { err },
+            'Failed to persist discovered Zalo Bot chats to storage',
+          );
+        }
+      }
+    }
+
+    return chats;
+  }
+
+  private async pollBotUpdatesForChats(): Promise<DiscoveredBotChat[]> {
+    if (!this.botToken) {
+      return [];
+    }
+
+    const url = `${this.botApiBaseUrl}/bot${this.botToken}/getUpdates`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ timeout: 0 }),
+        signal: AbortSignal.timeout(ZALO_BOT_UPDATES_TIMEOUT_MS),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: unknown;
+      };
+
+      if (!response.ok || payload.ok === false || !payload.result) {
+        return [];
+      }
+
+      const updates = Array.isArray(payload.result)
+        ? payload.result
+        : [payload.result];
+
+      const discovered: DiscoveredBotChat[] = [];
+      for (const raw of updates) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const msg = (
+          item.message && typeof item.message === 'object' ? item.message : item
+        ) as Record<string, unknown>;
+        const chat = (
+          msg.chat && typeof msg.chat === 'object' ? msg.chat : null
+        ) as Record<string, unknown> | null;
+        const from = (
+          msg.from && typeof msg.from === 'object' ? msg.from : null
+        ) as Record<string, unknown> | null;
+
+        const chatId =
+          typeof chat?.id === 'string' || typeof chat?.id === 'number'
+            ? String(chat.id).trim()
+            : '';
+        if (!chatId) continue;
+
+        const rawType =
+          (typeof chat?.chat_type === 'string' && chat.chat_type) ||
+          (typeof chat?.type === 'string' && chat.type) ||
+          (chatId.startsWith('zgr-') ? 'GROUP' : 'PRIVATE');
+
+        const sender =
+          (typeof from?.display_name === 'string' && from.display_name) ||
+          (typeof from?.first_name === 'string' && from.first_name) ||
+          (typeof from?.name === 'string' && from.name) ||
+          undefined;
+
+        const text = typeof msg.text === 'string' ? msg.text.slice(0, 120) : undefined;
+        const rawDate = typeof msg.date === 'number' ? msg.date : undefined;
+        const lastSeenAt = rawDate
+          ? new Date(rawDate > 1e12 ? rawDate : rawDate * 1000).toISOString()
+          : new Date().toISOString();
+
+        discovered.push({
+          chatId,
+          chatType: rawType.toUpperCase(),
+          lastSender: sender,
+          lastText: text,
+          lastSeenAt,
+        });
+      }
+
+      return discovered;
+    } catch (err) {
+      this.logger.debug(
+        { err },
+        'Zalo Bot getUpdates polling returned no results (normal if webhook is active)',
+      );
+      return [];
+    }
+  }
+
+  public async setBotChatId(
+    chatId: string,
+  ): Promise<{ chatId: string; renderSync: RenderSyncResult }> {
+    const trimmed = chatId.trim();
+    if (!trimmed) {
+      throw new ZaloPermanentError('chatId is required');
+    }
+
+    this.runtimeBotChatId = trimmed;
+    await this.storage.set(ZALO_BOT_CHAT_ID_STORAGE_KEY, trimmed);
+    const renderSync = await this.syncRenderEnvVar('ZALO_BOT_CHAT_ID', trimmed);
+
+    this.logger.info(
+      { chatId: trimmed, renderEnvSynced: renderSync.synced },
+      'Updated active Zalo Bot chat_id',
+    );
+
+    return { chatId: trimmed, renderSync };
   }
 
   public close(): void {
@@ -551,6 +890,13 @@ export class ZaloService {
   public async syncCredentialsToRender(
     credentialsB64: string,
   ): Promise<RenderSyncResult> {
+    return this.syncRenderEnvVar('ZALO_CREDENTIALS_B64', credentialsB64);
+  }
+
+  public async syncRenderEnvVar(
+    envKey: string,
+    value: string,
+  ): Promise<RenderSyncResult> {
     if (!this.renderApiKey || !this.renderServiceId) {
       return {
         synced: false,
@@ -559,7 +905,7 @@ export class ZaloService {
       };
     }
 
-    const url = `https://api.render.com/v1/services/${encodeURIComponent(this.renderServiceId)}/env-vars/ZALO_CREDENTIALS_B64`;
+    const url = `https://api.render.com/v1/services/${encodeURIComponent(this.renderServiceId)}/env-vars/${encodeURIComponent(envKey)}`;
 
     try {
       const response = await fetch(url, {
@@ -569,15 +915,15 @@ export class ZaloService {
           'content-type': 'application/json',
           authorization: `Bearer ${this.renderApiKey}`,
         },
-        body: JSON.stringify({ value: credentialsB64.trim() }),
+        body: JSON.stringify({ value: value.trim() }),
         signal: AbortSignal.timeout(RENDER_API_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const text = await response.text().catch(() => '');
         this.logger.warn(
-          { status: response.status, bodyPreview: text.slice(0, 200) },
-          'Failed to sync ZALO_CREDENTIALS_B64 to Render Environment',
+          { envKey, status: response.status, bodyPreview: text.slice(0, 200) },
+          `Failed to sync ${envKey} to Render Environment`,
         );
         return {
           synced: false,
@@ -586,18 +932,17 @@ export class ZaloService {
       }
 
       this.logger.info(
-        { serviceId: this.renderServiceId },
-        'Synced ZALO_CREDENTIALS_B64 to Render Environment via Render API',
+        { envKey, serviceId: this.renderServiceId },
+        `Synced ${envKey} to Render Environment via Render API`,
       );
       return {
         synced: true,
-        message:
-          'Đã kích hoạt ngay + lưu Upstash Redis + tự động cập nhật biến ZALO_CREDENTIALS_B64 trên Render!',
+        message: `Đã kích hoạt ngay + lưu Upstash Redis + tự động cập nhật biến ${envKey} trên Render!`,
       };
     } catch (err) {
       this.logger.warn(
-        { err },
-        'Network error while syncing ZALO_CREDENTIALS_B64 to Render Environment',
+        { err, envKey },
+        `Network error while syncing ${envKey} to Render Environment`,
       );
       return {
         synced: false,
@@ -628,6 +973,10 @@ export class ZaloService {
     groupId?: string,
     attachments?: ZaloAttachmentFile[],
   ): Promise<SendMessageResponse> {
+    if (this.mode === 'bot') {
+      return this.sendBotMessage(message, groupId, attachments);
+    }
+
     const hasAttachments = Boolean(attachments && attachments.length > 0);
     if (!message.trim() && !hasAttachments) {
       throw new ZaloPermanentError('Cannot send an empty Zalo message');
@@ -678,6 +1027,7 @@ export class ZaloService {
 
       this.logger.info(
         {
+          mode: 'personal',
           groupId: targetGroupId,
           msgId: response.message?.msgId ?? null,
           attachmentCount: response.attachment?.length ?? 0,
@@ -697,6 +1047,122 @@ export class ZaloService {
       this.logger.error(
         { err, groupId: targetGroupId, hasAttachments },
         'Failed to send Zalo group message',
+      );
+      throw err;
+    }
+  }
+
+  private async sendBotMessage(
+    message: string,
+    groupId?: string,
+    attachments?: ZaloAttachmentFile[],
+  ): Promise<SendMessageResponse> {
+    const trimmedMessage = message.trim();
+    if (!trimmedMessage) {
+      throw new ZaloPermanentError('Cannot send an empty Zalo Bot message');
+    }
+
+    const targetChatId = groupId?.trim() || this.getActiveBotChatId();
+    if (!targetChatId) {
+      throw new ZaloPermanentError(
+        'Chưa cấu hình ZALO_BOT_CHAT_ID (mã nhóm zgr-...). Hãy nhắn tag @bot trong nhóm rồi bấm "Tìm Group ID" trên Dashboard.',
+      );
+    }
+
+    if (!this.botToken) {
+      throw new ZaloSessionError('ZALO_BOT_TOKEN is not configured');
+    }
+
+    if (attachments && attachments.length > 0) {
+      this.logger.warn(
+        { chatId: targetChatId, attachmentCount: attachments.length },
+        'Official Zalo Bot API does not support direct PDF attachments; sending text notification only',
+      );
+    }
+
+    const url = `${this.botApiBaseUrl}/bot${this.botToken}/sendMessage`;
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          chat_id: targetChatId,
+          text: trimmedMessage,
+        }),
+        signal: AbortSignal.timeout(ZALO_BOT_API_TIMEOUT_MS),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        description?: string;
+        error_code?: number;
+        result?: {
+          message_id?: string | number;
+        };
+      };
+
+      if (!response.ok || payload.ok === false) {
+        const statusCode = payload.error_code ?? response.status;
+        const detail =
+          payload.description || `Zalo Bot API error (HTTP ${response.status})`;
+
+        if (response.status === 401 || response.status === 403 || statusCode === 401 || statusCode === 403) {
+          this.connected = false;
+          const sessionErr = new ZaloSessionError(
+            `Zalo Bot token invalid or unauthorized: ${detail}`,
+          );
+          void this.sendFallbackAlert(
+            'Zalo Bot token rejected while sending message',
+            sessionErr,
+          );
+          throw sessionErr;
+        }
+
+        if (response.status === 429 || response.status >= 500) {
+          const transientErr = new Error(
+            `Zalo Bot API temporary error (${response.status}): ${detail}`,
+          ) as Error & { code?: number };
+          transientErr.code = response.status;
+          throw transientErr;
+        }
+
+        throw new ZaloPermanentError(`Zalo Bot API rejected message: ${detail}`);
+      }
+
+      this.connected = true;
+      const msgId =
+        payload.result?.message_id !== undefined
+          ? String(payload.result.message_id)
+          : '';
+
+      this.logger.info(
+        {
+          mode: 'bot',
+          chatId: targetChatId,
+          msgId: msgId || null,
+        },
+        'Sent Zalo Bot group message',
+      );
+
+      return {
+        message: { msgId },
+        attachment: [],
+      } as unknown as SendMessageResponse;
+    } catch (err) {
+      if (
+        err instanceof ZaloSessionError ||
+        err instanceof ZaloPermanentError
+      ) {
+        throw err;
+      }
+
+      this.logger.error(
+        { err, chatId: targetChatId },
+        'Failed to send Zalo Bot message',
       );
       throw err;
     }

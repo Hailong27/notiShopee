@@ -279,8 +279,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       <div id="wooOrderList" class="woo-list"></div>
     </div>
 
+    <div id="botSection" class="card hidden">
+      <h2>4. Zalo Bot — Chọn Group nhận thông báo</h2>
+      <p class="sub" style="margin-bottom: 12px;">
+        Bot đang chạy bằng <strong>Zalo Bot API chính thức</strong> (không lo hết hạn phiên hay khóa nick). Để lấy mã nhóm (<code>zgr-...</code>), hãy vào nhóm Zalo đã add bot, gửi 1 tin nhắn bất kỳ có tag <code>@TênBot</code> (hoặc <code>@TênBot /id</code>), rồi bấm nút bên dưới.
+      </p>
+      <div class="row" style="margin-bottom: 10px;">
+        <button id="btnLoadBotChats">🔍 Tìm Group ID từ tin nhắn gần nhất</button>
+      </div>
+      <div class="row">
+        <input id="botChatIdInput" type="text" placeholder="Hoặc dán trực tiếp Group ID (VD: zgr-...)..." />
+        <button id="btnSaveBotChatId" class="success">💾 Lưu Group ID</button>
+      </div>
+      <div id="botAlert" class="alert"></div>
+      <div id="botChatList" class="woo-list"></div>
+    </div>
+
     <div id="qrSection" class="card hidden">
-      <h2>4. Quét mã QR gia hạn phiên Zalo</h2>
+      <h2>4. Quét mã QR gia hạn phiên Zalo (Tài khoản cá nhân)</h2>
       <p class="sub" style="margin-bottom: 12px;">
         Bấm nút bên dưới để tạo mã QR mới, mở app Zalo trên điện thoại quét mã rồi bấm <strong>Đăng nhập</strong>.
       </p>
@@ -314,6 +330,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const dashboardSection = document.getElementById('dashboardSection');
     const wooSection = document.getElementById('wooSection');
     const wooOrderList = document.getElementById('wooOrderList');
+    const botSection = document.getElementById('botSection');
+    const btnLoadBotChats = document.getElementById('btnLoadBotChats');
+    const botChatIdInput = document.getElementById('botChatIdInput');
+    const btnSaveBotChatId = document.getElementById('btnSaveBotChatId');
+    const botChatList = document.getElementById('botChatList');
     const qrSection = document.getElementById('qrSection');
     const qrBox = document.getElementById('qrBox');
     const qrImg = document.getElementById('qrImg');
@@ -363,12 +384,29 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         showAlert('authAlert', 'ok', 'Xác thực thành công!');
         dashboardSection.classList.remove('hidden');
         wooSection.classList.remove('hidden');
-        qrSection.classList.remove('hidden');
+
+        const isBotMode = data.zalo?.mode === 'bot';
+        if (isBotMode) {
+          botSection.classList.remove('hidden');
+          qrSection.classList.add('hidden');
+          if (data.zalo?.activeChatId && !botChatIdInput.value) {
+            botChatIdInput.value = data.zalo.activeChatId;
+          }
+          void loadBotChats(true);
+        } else {
+          botSection.classList.add('hidden');
+          qrSection.classList.remove('hidden');
+        }
 
         const statZalo = document.getElementById('statZalo');
-        statZalo.innerHTML = data.zalo?.connected
-          ? '<span class="badge ok">Đã kết nối</span>'
-          : '<span class="badge err">Mất kết nối</span>';
+        const modeLabel = isBotMode
+          ? (data.zalo?.botInfo?.name ? 'Bot: ' + data.zalo.botInfo.name : 'Zalo Bot')
+          : 'Cá nhân';
+        statZalo.innerHTML = '';
+        const zaloBadge = document.createElement('span');
+        zaloBadge.className = data.zalo?.connected ? 'badge ok' : 'badge err';
+        zaloBadge.textContent = (data.zalo?.connected ? 'Đã kết nối' : 'Mất kết nối') + ' (' + modeLabel + ')';
+        statZalo.appendChild(zaloBadge);
         document.getElementById('statStorage').textContent = (data.storageMode || '—').toUpperCase();
         document.getElementById('statQueue').textContent = String(data.queue?.length ?? 0);
         document.getElementById('statWatch').textContent = String(data.monitor?.watchingProcessedCount ?? 0);
@@ -384,6 +422,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         showAlert('authAlert', 'err', 'Lỗi xác thực: ' + err.message);
         dashboardSection.classList.add('hidden');
         wooSection.classList.add('hidden');
+        botSection.classList.add('hidden');
         qrSection.classList.add('hidden');
         return false;
       }
@@ -588,6 +627,85 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         showAlert('qrAlert', 'err', 'Mất kết nối khi theo dõi QR: ' + err.message);
       }
     }
+
+    async function saveBotChatId(chatId, triggerBtn) {
+      const trimmed = (chatId || '').trim();
+      if (!trimmed) {
+        showAlert('botAlert', 'err', 'Vui lòng nhập hoặc chọn Group ID (VD: zgr-...).');
+        return;
+      }
+      if (triggerBtn) triggerBtn.disabled = true;
+      showAlert('botAlert', 'info', 'Đang lưu Group ID ' + trimmed + '...');
+      try {
+        const res = await apiFetch('/admin/zalo/bot/chat-id', {
+          method: 'POST',
+          body: JSON.stringify({ chatId: trimmed }),
+        });
+        botChatIdInput.value = trimmed;
+        showAlert('botAlert', 'ok', '✅ ' + (res.message || ('Đã lưu Group ID ' + trimmed)));
+        await loadBotChats(true);
+      } catch (err) {
+        showAlert('botAlert', 'err', '❌ Lỗi lưu Group ID: ' + err.message);
+      } finally {
+        if (triggerBtn) triggerBtn.disabled = false;
+      }
+    }
+
+    async function loadBotChats(silent = false) {
+      btnLoadBotChats.disabled = true;
+      if (!silent) showAlert('botAlert', 'info', 'Đang tìm các nhóm đã nhắn tin với Zalo Bot...');
+      try {
+        const data = await apiFetch('/admin/zalo/bot/chats');
+        botChatList.innerHTML = '';
+        const activeChatId = data.activeChatId || null;
+        if (activeChatId && !botChatIdInput.value) {
+          botChatIdInput.value = activeChatId;
+        }
+        const chats = data.chats || [];
+        if (!silent) {
+          if (chats.length > 0) {
+            showAlert('botAlert', 'ok', 'Tìm thấy ' + chats.length + ' nhóm/hội thoại gần nhất. Bấm "Chọn nhóm này" để kích hoạt.');
+          } else {
+            showAlert('botAlert', 'info', 'Chưa thấy tin nhắn nào gửi tới bot. Hãy vào nhóm Zalo nhắn "@TênBot /id" rồi bấm tìm lại.');
+          }
+        }
+        for (const c of chats) {
+          const row = document.createElement('div');
+          row.className = 'woo-item';
+
+          const meta = document.createElement('div');
+          meta.className = 'woo-meta';
+
+          const title = document.createElement('div');
+          title.className = 'woo-title';
+          title.textContent = c.chatId + ' (' + (c.chatType || 'CHAT') + ')' + (activeChatId === c.chatId ? ' — ĐANG CHỌN' : '');
+          meta.appendChild(title);
+
+          const detail = document.createElement('div');
+          const senderPart = c.lastSender ? '👤 ' + c.lastSender : '👤 Thành viên';
+          const textPart = c.lastText ? ' | 💬 "' + c.lastText + '"' : '';
+          detail.textContent = senderPart + textPart;
+          meta.appendChild(detail);
+
+          const btn = document.createElement('button');
+          btn.className = activeChatId === c.chatId ? 'secondary' : 'success';
+          btn.textContent = activeChatId === c.chatId ? '✅ Đang dùng nhóm này' : '✅ Chọn nhóm này';
+          btn.disabled = activeChatId === c.chatId;
+          btn.addEventListener('click', () => void saveBotChatId(c.chatId, btn));
+
+          row.appendChild(meta);
+          row.appendChild(btn);
+          botChatList.appendChild(row);
+        }
+      } catch (err) {
+        if (!silent) showAlert('botAlert', 'err', '❌ Không tìm được Group ID: ' + err.message);
+      } finally {
+        btnLoadBotChats.disabled = false;
+      }
+    }
+
+    btnLoadBotChats.addEventListener('click', () => void loadBotChats(false));
+    btnSaveBotChatId.addEventListener('click', () => void saveBotChatId(botChatIdInput.value, btnSaveBotChatId));
 
     btnCheck.addEventListener('click', () => void loadStatus());
     btnLoadWoo.addEventListener('click', () => void loadWooOrders(false));

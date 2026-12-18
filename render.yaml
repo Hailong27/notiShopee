@@ -63,7 +63,17 @@ services:
       - key: SHOPEE_MOCK_MODE
         value: "false"
 
-      # Zalo Personal Account (zca-js) & Anti-Spam Queue
+      # Official Zalo Bot Platform (RECOMMENDED — bot.zaloplatforms.com)
+      - key: ZALO_BOT_TOKEN
+        sync: false
+      - key: ZALO_BOT_CHAT_ID
+        sync: false
+      - key: ZALO_BOT_WEBHOOK_SECRET
+        sync: false
+      - key: ZALO_BOT_API_BASE_URL
+        value: https://bot-api.zaloplatforms.com
+
+      # Zalo Personal Account (Optional fallback via zca-js) & Anti-Spam Queue
       - key: ZALO_CREDENTIALS_B64
         sync: false
       - key: ZALO_GROUP_ID

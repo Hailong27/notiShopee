@@ -160,7 +160,17 @@ const envSchema = z
     SHOPEE_SKIP_SIGNATURE_VERIFY: booleanWithDefault(false),
     SHOPEE_MOCK_MODE: booleanWithDefault(false),
 
-    // Zalo integration (Phase 2)
+    // Zalo integration (Official Zalo Bot API takes priority over personal zca-js when ZALO_BOT_TOKEN is set)
+    ZALO_BOT_TOKEN: optionalString(),
+    ZALO_BOT_CHAT_ID: optionalString(),
+    ZALO_BOT_WEBHOOK_SECRET: optionalString(),
+    ZALO_BOT_API_BASE_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .url()
+        .default('https://bot-api.zaloplatforms.com')
+        .transform((url) => url.replace(/\/+$/, '')),
+    ),
     ZALO_CREDENTIALS_B64: optionalString(),
     ZALO_GROUP_ID: optionalString(),
     ZALO_MIN_DELAY_MS: nonNegativeIntWithDefault(4000),

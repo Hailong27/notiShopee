@@ -42,6 +42,10 @@ const zaloCredentialsBodySchema = z.object({
   credentialsB64: z.string().trim().min(1, 'credentialsB64 is required'),
 });
 
+const zaloBotChatIdBodySchema = z.object({
+  chatId: z.string().trim().min(1, 'chatId is required'),
+});
+
 const shopeeTokensBodySchema = z.object({
   accessToken: z.string().trim().min(1, 'accessToken is required'),
   refreshToken: z.string().trim().min(1, 'refreshToken is required'),
@@ -217,6 +221,28 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     });
   });
 
+  app.get('/admin/zalo/bot/chats', async (_request, reply) => {
+    const chats = await zalo.getDiscoveredBotChats();
+    return reply.code(200).send({
+      status: 'ok',
+      mode: zalo.getMode(),
+      botInfo: zalo.getBotInfo(),
+      activeChatId: zalo.getActiveBotChatId(),
+      chats,
+    });
+  });
+
+  app.post('/admin/zalo/bot/chat-id', async (request, reply) => {
+    const { chatId } = zaloBotChatIdBodySchema.parse(request.body);
+    const result = await zalo.setBotChatId(chatId);
+    return reply.code(200).send({
+      status: 'ok',
+      chatId: result.chatId,
+      renderSync: result.renderSync,
+      message: `Đã chọn Group ID ${result.chatId}. ${result.renderSync.message}`,
+    });
+  });
+
   app.post('/admin/shopee/tokens', async (request, reply) => {
     const body = shopeeTokensBodySchema.parse(request.body);
     const shopeeTokens = await shopee.saveTokens({
@@ -351,7 +377,17 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       storageMode: storage.mode,
       zalo: {
         connected: zalo.isConnected(),
-        defaultGroupConfigured: defaultZaloGroupConfigured,
+        mode: typeof zalo.getMode === 'function' ? zalo.getMode() : 'personal',
+        botInfo: typeof zalo.getBotInfo === 'function' ? zalo.getBotInfo() : null,
+        activeChatId:
+          typeof zalo.getActiveBotChatId === 'function'
+            ? zalo.getActiveBotChatId()
+            : null,
+        defaultGroupConfigured:
+          defaultZaloGroupConfigured ||
+          (typeof zalo.hasDefaultTarget === 'function'
+            ? zalo.hasDefaultTarget()
+            : false),
       },
       queue: {
         length: queue.getLength(),

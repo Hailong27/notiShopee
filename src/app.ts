@@ -10,6 +10,7 @@ import { pancakeRoute } from './routes/pancake.route.js';
 import { uiRoute } from './routes/ui.route.js';
 import { webhookRoute } from './routes/webhook.route.js';
 import { woocommerceRoute } from './routes/woocommerce.route.js';
+import { zaloBotRoute } from './routes/zalo-bot.route.js';
 import { OrderMonitorService } from './services/order-monitor.service.js';
 import { PancakeService } from './services/pancake.service.js';
 import { QueueService } from './services/queue.service.js';
@@ -40,6 +41,7 @@ export interface BuildAppOptions {
   orderMonitor?: OrderMonitorService;
   enableScheduler?: boolean;
   adminSecret?: string;
+  zaloBotWebhookSecret?: string;
   pancakeWebhookSecret?: string;
   pancakeShopeeOnly?: boolean;
   skipSignatureVerify?: boolean;
@@ -57,6 +59,8 @@ const REDACT_PATHS = [
   'credentials',
   'credentialsB64',
   'ZALO_CREDENTIALS_B64',
+  'ZALO_BOT_TOKEN',
+  'ZALO_BOT_WEBHOOK_SECRET',
   'ADMIN_SECRET',
   'PANCAKE_WEBHOOK_SECRET',
   'PANCAKE_API_KEY',
@@ -67,16 +71,19 @@ const REDACT_PATHS = [
   'x-admin-secret',
   'x-api-key',
   'x-pancake-secret',
+  'x-bot-api-secret-token',
   'req.headers.authorization',
   'req.headers.cookie',
   'req.headers["x-admin-secret"]',
   'req.headers["x-api-key"]',
   'req.headers["x-pancake-secret"]',
+  'req.headers["x-bot-api-secret-token"]',
   'res.headers["set-cookie"]',
   '*.authorization',
   '*.cookie',
   '*.cookies',
   '*.token',
+  '*.botToken',
   '*.access_token',
   '*.refresh_token',
   '*.accessToken',
@@ -122,6 +129,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new ZaloService({
       storage,
       logger: app.log.child({ module: 'zalo' }),
+      botToken: env.ZALO_BOT_TOKEN,
+      botChatId: env.ZALO_BOT_CHAT_ID,
+      botApiBaseUrl: env.ZALO_BOT_API_BASE_URL,
       credentialsB64: env.ZALO_CREDENTIALS_B64,
       defaultGroupId: env.ZALO_GROUP_ID,
       fallbackWebhookUrl: env.FALLBACK_WEBHOOK_URL,
@@ -223,6 +233,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.skipSignatureVerify ?? env.SHOPEE_SKIP_SIGNATURE_VERIFY;
   const adminSecret =
     options.adminSecret !== undefined ? options.adminSecret : env.ADMIN_SECRET;
+  const zaloBotWebhookSecret =
+    options.zaloBotWebhookSecret !== undefined
+      ? options.zaloBotWebhookSecret
+      : env.ZALO_BOT_WEBHOOK_SECRET;
   const pancakeWebhookSecret =
     options.pancakeWebhookSecret !== undefined
       ? options.pancakeWebhookSecret
@@ -232,6 +246,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.register(uiRoute);
   app.register(healthRoute, { storage, zalo, queue });
+  app.register(zaloBotRoute, {
+    zalo,
+    webhookSecret: zaloBotWebhookSecret || undefined,
+  });
   app.register(webhookRoute, {
     storage,
     shopee,
@@ -269,7 +287,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     queue,
     orderMonitor,
     nodeEnv: env.NODE_ENV,
-    defaultZaloGroupConfigured: Boolean(env.ZALO_GROUP_ID),
+    defaultZaloGroupConfigured: Boolean(env.ZALO_BOT_CHAT_ID || env.ZALO_GROUP_ID),
     notifyStatuses,
     skipSignatureVerify,
   });
