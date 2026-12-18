@@ -80,7 +80,15 @@ const runDigestBodySchema = z
 const wooStatusBodySchema = z
   .object({
     status: z
-      .enum(['processing', 'on-hold', 'pending', 'completed', 'cancelled'])
+      .enum([
+        'processing',
+        'on-hold',
+        'pending',
+        'completed',
+        'cancelled',
+        'refunded',
+        'failed',
+      ])
       .default('processing'),
   })
   .optional();
@@ -633,11 +641,14 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     const rawStatus =
       typeof query.status === 'string' && query.status.trim()
         ? query.status.trim()
-        : 'on-hold,pending';
-    const statuses = rawStatus
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+        : 'any';
+    const statuses =
+      rawStatus.toLowerCase() === 'all' || rawStatus.toLowerCase() === 'any'
+        ? ['any']
+        : rawStatus
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
 
     const after =
       typeof query.after === 'string' && query.after.trim()

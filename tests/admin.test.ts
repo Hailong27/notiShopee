@@ -184,7 +184,7 @@ describe('Admin API security & operational endpoints', () => {
       const uiRes = await app.inject({ method: 'GET', url: '/' });
       assert.equal(uiRes.statusCode, 200);
       assert.ok((uiRes.headers['content-type'] ?? '').includes('text/html'));
-      assert.ok(uiRes.body.includes('NotiShopee'));
+      assert.ok(uiRes.body.includes('Mộc An'));
       assert.ok(uiRes.body.includes('/admin/zalo/qr/start'));
 
       const qrUnauth = await app.inject({

@@ -268,6 +268,29 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }
       }
 
+      const WOO_STATUS_OPTIONS = [
+        { value: 'on-hold', label: 'Tạm giữ (Chờ CK)' },
+        { value: 'pending', label: 'Chờ thanh toán' },
+        { value: 'processing', label: 'Đang xử lý' },
+        { value: 'completed', label: 'Đã hoàn thành' },
+        { value: 'cancelled', label: 'Đã hủy' },
+        { value: 'refunded', label: 'Đã hoàn tiền' },
+        { value: 'failed', label: 'Thất bại' },
+      ];
+
+      function getWooStatusTag(status) {
+        switch (String(status || '').toLowerCase()) {
+          case 'on-hold': return { label: 'Tạm giữ (Chờ CK)', color: 'gold' };
+          case 'pending': return { label: 'Chờ thanh toán', color: 'orange' };
+          case 'processing': return { label: 'Đang xử lý', color: 'blue' };
+          case 'completed': return { label: 'Đã hoàn thành', color: 'green' };
+          case 'cancelled': return { label: 'Đã hủy', color: 'red' };
+          case 'refunded': return { label: 'Đã hoàn tiền', color: 'purple' };
+          case 'failed': return { label: 'Thất bại', color: 'volcano' };
+          default: return { label: status || 'Khác', color: 'default' };
+        }
+      }
+
       function BrandLogo(props) {
         const [imgFailed, setImgFailed] = useState(false);
         return h('div', { className: 'flex items-center gap-3' },
@@ -340,13 +363,16 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const [wooPreset, setWooPreset] = useState('all');
         const [wooFrom, setWooFrom] = useState('');
         const [wooTo, setWooTo] = useState('');
+        const [wooStatusFilter, setWooStatusFilter] = useState('any');
         const [wooOrders, setWooOrders] = useState([]);
         const [wooLoaded, setWooLoaded] = useState(false);
         const [wooLoading, setWooLoading] = useState(false);
-        const [wooUpdatingId, setWooUpdatingId] = useState(null);
+        const [wooModalOrder, setWooModalOrder] = useState(null);
+        const [wooModalNextStatus, setWooModalNextStatus] = useState('processing');
+        const [wooModalSaving, setWooModalSaving] = useState(false);
         const [wooBanner, setWooBanner] = useState({
           type: 'info',
-          text: 'Chọn khoảng thời gian rồi bấm "Lọc đơn chờ CK" để tải danh sách đơn hàng từ WordPress.',
+          text: 'Chọn khoảng thời gian và trạng thái rồi bấm "Lọc đơn WordPress" để tải danh sách đơn hàng.',
         });
 
         const stopQrPolling = useCallback(() => {
@@ -655,9 +681,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
         const handleLoadWoo = async (keepBanner = false) => {
           setWooLoading(true);
-          if (!keepBanner) setWooBanner({ type: 'info', text: 'Đang tải danh sách đơn chờ chuyển khoản từ WordPress...' });
+          if (!keepBanner) setWooBanner({ type: 'info', text: 'Đang tải danh sách đơn hàng từ WordPress...' });
           try {
-            const params = new URLSearchParams({ status: 'on-hold,pending' });
+            const params = new URLSearchParams({ status: wooStatusFilter || 'any' });
             if (wooFrom) params.set('after', new Date(wooFrom + 'T00:00:00+07:00').toISOString());
             if (wooTo) params.set('before', new Date(wooTo + 'T23:59:59+07:00').toISOString());
 
@@ -671,7 +697,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             const list = data.orders || [];
             setWooOrders(list);
             if (!keepBanner) {
-              setWooBanner({ type: 'success', text: 'Tìm thấy ' + list.length + ' đơn WordPress đang chờ xác nhận chuyển khoản.' });
+              setWooBanner({ type: 'success', text: 'Tìm thấy ' + list.length + ' đơn hàng WordPress khớp điều kiện lọc.' });
             }
           } catch (err) {
             setWooBanner({ type: 'error', text: 'Không tải được đơn WordPress: ' + err.message });
@@ -680,21 +706,30 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           }
         };
 
-        const handleMarkWooProcessing = async (orderId) => {
-          setWooUpdatingId(orderId);
-          setWooBanner({ type: 'info', text: 'Đang chuyển đơn #' + orderId + ' sang trạng thái Đang xử lý...' });
+        const handleSaveWooStatus = async () => {
+          if (!wooModalOrder) return;
+          const orderId = wooModalOrder.id;
+          const orderNumber = wooModalOrder.number;
+          const nextStatus = wooModalNextStatus;
+          setWooModalSaving(true);
           try {
             const res = await apiFetch('/admin/woo/orders/' + encodeURIComponent(orderId) + '/status', {
               method: 'POST',
-              body: JSON.stringify({ status: 'processing' }),
+              body: JSON.stringify({ status: nextStatus }),
             });
-            setWooBanner({ type: 'success', text: res.message || ('Đã chuyển đơn #' + orderId + ' sang Đang xử lý.') });
-            message.success('Đã cập nhật đơn #' + orderId);
+            const tagInfo = getWooStatusTag(nextStatus);
+            setWooModalOrder(null);
+            setWooBanner({
+              type: 'success',
+              text: res.message || ('Đã chuyển đơn #' + orderNumber + ' sang trạng thái "' + tagInfo.label + '".'),
+            });
+            message.success('Đã cập nhật đơn #' + orderNumber);
             await handleLoadWoo(true);
           } catch (err) {
-            setWooBanner({ type: 'error', text: 'Lỗi cập nhật đơn #' + orderId + ': ' + err.message });
+            message.error('Lỗi cập nhật đơn #' + orderNumber + ': ' + err.message);
+            setWooBanner({ type: 'error', text: 'Lỗi cập nhật đơn #' + orderNumber + ': ' + err.message });
           } finally {
-            setWooUpdatingId(null);
+            setWooModalSaving(false);
           }
         };
 
@@ -837,31 +872,21 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             title: 'Trạng thái',
             dataIndex: 'status',
             key: 'status',
-            width: 145,
-            render: (val) => h(Tag, { color: 'gold', style: { margin: 0, fontWeight: 600 } }, val === 'on-hold' ? 'Tạm giữ (Chờ CK)' : val),
-          },
-          {
-            title: 'Thao tác',
-            key: 'action',
-            width: 140,
+            width: 165,
             fixed: isDesktop ? 'right' : undefined,
-            render: (_, rec) => h(Button, {
-              size: 'small',
-              type: 'primary',
-              className: 'btn-leaf',
-              loading: wooUpdatingId === rec.id,
-              onClick: () => {
-                Modal.confirm({
-                  title: 'Xác nhận đã nhận tiền',
-                  centered: true,
-                  content: 'Xác nhận đã nhận đủ ' + formatVnd(rec.total) + ' từ khách ' + (rec.customerName || 'Khách hàng') + ' cho đơn #' + rec.number + ' và chuyển trạng thái sang "Đang xử lý"?',
-                  okText: 'Xác nhận',
-                  cancelText: 'Hủy',
-                  okButtonProps: { className: 'btn-leaf' },
-                  onOk: () => handleMarkWooProcessing(rec.id),
-                });
-              },
-            }, 'Đã nhận tiền'),
+            render: (val, rec) => {
+              const t = getWooStatusTag(val);
+              return h(Tooltip, { title: 'Bấm để cập nhật trạng thái đơn hàng' },
+                h(Tag, {
+                  color: t.color,
+                  style: { margin: 0, fontWeight: 600, cursor: 'pointer', userSelect: 'none' },
+                  onClick: () => {
+                    setWooModalOrder(rec);
+                    setWooModalNextStatus(String(rec.status || 'processing').toLowerCase());
+                  },
+                }, t.label)
+              );
+            },
           },
         ];
 
@@ -1205,7 +1230,6 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                   ? h('div', { className: 'w-full flex-1 min-h-0 flex flex-col gap-3 overflow-hidden' },
                       h('div', { className: 'shrink-0' },
                         h(Title, { level: 3, style: { margin: 0 } }, 'Đơn hàng Shopee'),
-                        h(Text, { type: 'secondary' }, 'Tra cứu danh sách đơn hàng Shopee đồng bộ từ Pancake POS theo khoảng thời gian và trạng thái.')
                       ),
                       h(Card, {
                         className: 'mocan-card w-full flex-1 min-h-0 flex flex-col overflow-hidden',
@@ -1303,13 +1327,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                   ? h('div', { className: 'w-full flex-1 min-h-0 flex flex-col gap-3 overflow-hidden' },
                       h('div', { className: 'shrink-0' },
                         h(Title, { level: 3, style: { margin: 0 } }, 'Đơn hàng WordPress'),
-                        h(Text, { type: 'secondary' }, 'Lọc đơn đang Tạm giữ / Chờ thanh toán trên matonglenmen.vn. Sau khi kiểm tra chuyển khoản, bấm chuyển sang Đang xử lý.')
                       ),
                       h(Card, {
                         className: 'mocan-card w-full flex-1 min-h-0 flex flex-col overflow-hidden',
                         styles: { body: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', padding: '16px 20px' } },
                       },
-                        h('div', { className: 'shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end mb-3' },
+                        h('div', { className: 'shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end mb-3' },
                           h('div', { className: 'flex flex-col gap-1.5' },
                             h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Khoảng thời gian'),
                             h(Select, {
@@ -1351,14 +1374,26 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                               onChange: (e) => { setWooTo(e.target.value); setWooPreset('custom'); },
                             })
                           ),
-                          h('div', null,
+                          h('div', { className: 'flex flex-col gap-1.5' },
+                            h('label', { className: 'text-[11px] font-bold uppercase tracking-wider text-gray-500' }, 'Trạng thái'),
+                            h(Select, {
+                              className: 'w-full',
+                              value: wooStatusFilter,
+                              onChange: setWooStatusFilter,
+                              options: [
+                                { value: 'any', label: 'Tất cả trạng thái' },
+                                ...WOO_STATUS_OPTIONS,
+                              ],
+                            })
+                          ),
+                          h('div', { className: 'sm:col-span-2 lg:col-span-1' },
                             h(Button, {
                               type: 'primary',
                               block: true,
                               loading: wooLoading,
                               onClick: () => void handleLoadWoo(false),
                               style: { height: 36 },
-                            }, 'Lọc đơn chờ CK')
+                            }, 'Lọc đơn WordPress')
                           )
                         ),
                         wooBanner ? h(Alert, { type: wooBanner.type, showIcon: true, message: wooBanner.text, className: 'shrink-0 mb-3' }) : null,
@@ -1370,12 +1405,42 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                                 columns: wooColumns,
                                 dataSource: wooOrders,
                                 loading: wooLoading,
-                                scroll: { x: 1120, y: tableScrollY },
+                                scroll: { x: 1020, y: tableScrollY },
                                 pagination: { pageSize: 20, showSizeChanger: true, showTotal: (t) => 'Tổng ' + t + ' đơn', style: { marginBottom: 0 } },
-                                locale: { emptyText: 'Không có đơn WordPress nào đang chờ xác nhận chuyển khoản.' },
+                                locale: { emptyText: 'Không có đơn WordPress nào khớp điều kiện lọc.' },
                               })
                             : null
                         )
+                      ),
+                      h(Modal, {
+                        title: wooModalOrder ? ('Cập nhật trạng thái đơn #' + wooModalOrder.number) : 'Cập nhật trạng thái',
+                        open: Boolean(wooModalOrder),
+                        centered: true,
+                        okText: 'Lưu',
+                        cancelText: 'Hủy',
+                        confirmLoading: wooModalSaving,
+                        onOk: () => void handleSaveWooStatus(),
+                        onCancel: () => { if (!wooModalSaving) setWooModalOrder(null); },
+                      },
+                        wooModalOrder
+                          ? h('div', { className: 'flex flex-col gap-3 pt-2' },
+                              h('div', { className: 'rounded-lg bg-[#FFFDF8] border border-mocan-border p-3 text-sm text-gray-700 flex flex-col gap-1' },
+                                h('div', null, 'Khách hàng: ', h('strong', null, wooModalOrder.customerName || 'Khách hàng')),
+                                h('div', null, 'Tổng tiền: ', h('strong', { className: 'text-mocan-goldDark' }, formatVnd(wooModalOrder.total))),
+                                h('div', null, 'Trạng thái hiện tại: ', h(Tag, { color: getWooStatusTag(wooModalOrder.status).color, style: { marginLeft: 4 } }, getWooStatusTag(wooModalOrder.status).label))
+                              ),
+                              h('div', { className: 'flex flex-col gap-1.5' },
+                                h('label', { className: 'text-xs font-bold uppercase tracking-wider text-gray-500' }, 'Chọn trạng thái mới'),
+                                h(Select, {
+                                  className: 'w-full',
+                                  size: 'large',
+                                  value: wooModalNextStatus,
+                                  onChange: setWooModalNextStatus,
+                                  options: WOO_STATUS_OPTIONS,
+                                })
+                              )
+                            )
+                          : null
                       )
                     )
                   : null
