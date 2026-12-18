@@ -240,6 +240,7 @@ export class WooCommerceService {
   public async listOrders(options?: {
     statuses?: string[];
     perPage?: number;
+    after?: string;
   }): Promise<WooOrderSummary[]> {
     const { siteUrl, authHeader } = this.requireApiCredentials();
     const statuses = options?.statuses?.length
@@ -252,6 +253,9 @@ export class WooCommerceService {
     url.searchParams.set('per_page', String(perPage));
     url.searchParams.set('orderby', 'date');
     url.searchParams.set('order', 'desc');
+    if (options?.after) {
+      url.searchParams.set('after', options.after);
+    }
 
     const response = await fetch(url, {
       method: 'GET',

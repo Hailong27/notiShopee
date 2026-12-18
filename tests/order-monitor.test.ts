@@ -9,6 +9,10 @@ import type {
   ShopeeService,
 } from '../src/services/shopee.service.js';
 import { StorageService } from '../src/services/storage.service.js';
+import type {
+  WooCommerceService,
+  WooOrderSummary,
+} from '../src/services/woocommerce.service.js';
 
 const silentLogger = {
   info() {},
@@ -62,7 +66,7 @@ function makeOrder(
 }
 
 describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
-  it('stays completely silent when there are 0 delivered orders and 0 stuck PROCESSED orders', async () => {
+  it('sends daily report with explicit "Không có" when there are 0 delivered, 0 delayed Shopee, and 0 WordPress processing orders', async () => {
     const storage = new StorageService();
     const sent: string[] = [];
 
@@ -91,8 +95,8 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     });
 
     try {
-      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0);
-      // Track a recent PROCESSED order (only 5 hours old -> NOT stuck yet)
+      const nowMs = Date.now();
+      // Track a recent PROCESSED order (only 5 hours old -> NOT delayed yet)
       await monitor.trackProcessedOrder({
         orderSn: '261208FRESH01',
         processedAtMs: nowMs - 5 * HOUR_MS,
@@ -100,8 +104,17 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       });
 
       const res = await monitor.runDigest({ nowMs });
-      assert.equal(res.status, 'empty');
-      assert.equal(sent.length, 0);
+      assert.equal(res.status, 'enqueued');
+      assert.equal(res.deliveredCount, 0);
+      assert.equal(res.stuckCount, 0);
+      assert.equal(res.wooProcessingCount, 0);
+
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 1);
+      const msg = sent[0] ?? '';
+      assert.ok(msg.includes('✅ SHOPEE — ĐƠN GIAO THÀNH CÔNG (1 NGÀY QUA): Không có'));
+      assert.ok(msg.includes('⏰ SHOPEE — ĐƠN TRÌ HOÃN (> 24H): Không có'));
+      assert.ok(msg.includes('🌐 WEBSITE (WORDPRESS) — ĐƠN "ĐANG XỬ LÝ" (1 NGÀY QUA): Không có'));
     } finally {
       monitor.close();
       queue.stop();
@@ -109,7 +122,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     }
   });
 
-  it('combines multiple delivered orders and multiple stuck PROCESSED orders (>24h) into ONE single Zalo message', async () => {
+  it('combines 1-day Shopee delivered orders, Shopee delayed orders (>24h), and 1-day WordPress processing orders into ONE message', async () => {
     const storage = new StorageService();
     const sent: string[] = [];
 
@@ -134,26 +147,54 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       getOrderDetailsBatch: async () => liveOrders,
     } as unknown as ShopeeService;
 
+    const nowMs = Date.now();
+    const recentWooOrder: WooOrderSummary = {
+      id: 3001,
+      number: '3001',
+      status: 'processing',
+      total: 420000,
+      currency: 'VND',
+      dateCreatedGmt: new Date(nowMs - 4 * HOUR_MS).toISOString(),
+      paymentMethodTitle: 'Chuyển khoản ngân hàng',
+      customerName: 'Nguyễn Minh',
+      customerPhone: '0912345678',
+      shippingAddress: 'Hà Nội',
+      customerNote: '',
+      items: [{ name: 'Mật ong lên men Mộc An', variation: '500ml', quantity: 2 }],
+      adminUrl: 'https://mocan.vn/wp-admin/post.php?post=3001&action=edit',
+    };
+    const oldWooOrder: WooOrderSummary = {
+      ...recentWooOrder,
+      id: 2999,
+      number: '2999',
+      dateCreatedGmt: new Date(nowMs - 30 * HOUR_MS).toISOString(),
+    };
+
+    const mockWoo = {
+      isApiConfigured: () => true,
+      listOrders: async () => [recentWooOrder, oldWooOrder],
+    } as unknown as WooCommerceService;
+
     const monitor = new OrderMonitorService({
       storage,
       shopee: mockShopee,
+      woo: mockWoo,
       queue,
       logger: silentLogger,
+      deliveredWindowDays: 1,
       enableScheduler: false,
     });
 
     try {
-      const nowMs = Date.now();
-
-      // Record 2 delivered orders within last 7 days + 1 duplicate + 1 old order (> 7 days, must be pruned!)
+      // Record 2 delivered orders within last 1 day + 1 duplicate + 1 old order (> 1 day, must be pruned!)
       await monitor.recordDeliveredOrder({
         orderSn: '261206DELIV01',
-        deliveredAtMs: nowMs - 2 * 24 * HOUR_MS,
+        deliveredAtMs: nowMs - 6 * HOUR_MS,
         orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
       });
       await monitor.recordDeliveredOrder({
         orderSn: '261206DELIV01',
-        deliveredAtMs: nowMs - 2 * 24 * HOUR_MS,
+        deliveredAtMs: nowMs - 6 * HOUR_MS,
         orderDetail: makeOrder('261206DELIV01', 'TO_CONFIRM_RECEIVE', 200000),
       });
       await monitor.recordDeliveredOrder({
@@ -163,7 +204,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       });
       await monitor.recordDeliveredOrder({
         orderSn: '261129OLD000',
-        deliveredAtMs: nowMs - 9 * 24 * HOUR_MS,
+        deliveredAtMs: nowMs - 30 * HOUR_MS,
         orderDetail: makeOrder('261129OLD000', 'TO_CONFIRM_RECEIVE', 999000),
       });
 
@@ -183,24 +224,25 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       assert.equal(res.status, 'enqueued');
       assert.equal(res.deliveredCount, 2);
       assert.equal(res.stuckCount, 2);
+      assert.equal(res.wooProcessingCount, 1);
 
       await waitForQueueIdle(queue);
 
-      // Must emit strictly ONE combined Zalo message
+      // Must emit strictly ONE combined Zalo message with all 3 sections
       assert.equal(sent.length, 1);
       const msg = sent[0] ?? '';
       assert.ok(msg.includes('📊 BÁO CÁO ĐƠN HÀNG ĐỊNH KỲ'));
-      assert.ok(msg.includes('✅ ĐƠN GIAO THÀNH CÔNG (7 NGÀY QUA): 2 đơn (550.000đ)'));
+      assert.ok(msg.includes('✅ SHOPEE — ĐƠN GIAO THÀNH CÔNG (1 NGÀY QUA): 2 đơn (550.000đ)'));
       assert.ok(msg.includes('261206DELIV01'));
       assert.ok(msg.includes('261206DELIV02'));
       assert.equal(msg.includes('261129OLD000'), false);
-      assert.ok(msg.includes('⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > 24H: 2 đơn'));
+      assert.ok(msg.includes('⏰ SHOPEE — ĐƠN TRÌ HOÃN (> 24H): 2 đơn'));
       assert.ok(msg.includes('261207STUCK02 — Chờ 38h ⚠️ (Nhắc lần 1)'));
       assert.ok(msg.includes('261207STUCK01 — Chờ 26h (Nhắc lần 1)'));
-
-      // Rolling 7-day delivered orders are retained for subsequent 9h/15h digests (old >7d pruned)
-      const summary = await monitor.getStatusSummary(nowMs);
-      assert.equal(summary.pendingDeliveredCount, 2);
+      assert.ok(msg.includes('🌐 WEBSITE (WORDPRESS) — ĐƠN "ĐANG XỬ LÝ" (1 NGÀY QUA): 1 đơn'));
+      assert.ok(msg.includes('Nhắc đóng hàng và gửi cho shipper'));
+      assert.ok(msg.includes('#3001 — 420.000đ — Nguyễn Minh (0912345678)'));
+      assert.equal(msg.includes('#2999'), false);
     } finally {
       monitor.close();
       queue.stop();
@@ -224,7 +266,6 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       maxDelayMs: 20,
     });
 
-    // Live Shopee API says SILENT_SHIPPED02 has already moved to SHIPPED!
     const mockShopee = {
       getOrderDetailsBatch: async () =>
         new Map<string, ShopeeOrderDetail>([
@@ -244,7 +285,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     });
 
     try {
-      const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0);
+      const nowMs = Date.now();
 
       await monitor.trackProcessedOrder({
         orderSn: '261207WEBHOOK_SHIPPED01',
@@ -255,16 +296,17 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
         processedAtMs: nowMs - 30 * HOUR_MS,
       });
 
-      // Order 1 receives SHIPPED webhook -> untracked immediately
       await monitor.untrackProcessedOrder('261207WEBHOOK_SHIPPED01');
 
-      // Order 2 missed webhook, but live Shopee API check catches that it is SHIPPED
       const res = await monitor.runDigest({ nowMs });
-      assert.equal(res.status, 'empty');
+      assert.equal(res.status, 'enqueued');
+      assert.equal(res.stuckCount, 0);
       assert.equal(res.removedNonStuckCount, 1);
-      assert.equal(sent.length, 0);
 
-      const summary = await monitor.getStatusSummary();
+      await waitForQueueIdle(queue);
+      assert.ok(sent[0]?.includes('⏰ SHOPEE — ĐƠN TRÌ HOÃN (> 24H): Không có'));
+
+      const summary = await monitor.getStatusSummary(nowMs);
       assert.equal(summary.watchingProcessedCount, 0);
     } finally {
       monitor.close();
@@ -309,8 +351,8 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
     });
 
     try {
-      // 09:05 VN on 2026-12-08 = 02:05 UTC
-      const slot9Am = Date.UTC(2026, 11, 8, 2, 5, 0);
+      // 09:05 VN on 2026-12-18 = 02:05 UTC
+      const slot9Am = Date.UTC(2026, 11, 18, 2, 5, 0);
 
       await monitor.trackProcessedOrder({
         orderSn: '261206STUCK99',
@@ -320,40 +362,38 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       // 1st scheduled run at 09:05 VN -> Remind #1
       const r1 = await monitor.checkScheduledSlot(slot9Am);
       assert.equal(r1?.status, 'enqueued');
+      assert.equal(r1?.stuckCount, 1);
       await waitForQueueIdle(queue);
-      assert.equal(sent.length, 1);
       assert.ok(sent[0]?.includes('(Nhắc lần 1)'));
 
       // Duplicate check in the same 09:xx VN hour (09:30 VN) -> must NOT fire again!
       const sameSlot = await monitor.checkScheduledSlot(slot9Am + 25 * 60_000);
       assert.equal(sameSlot, null);
 
-      // Manual run only 3 hours later (< 5h cooldown) -> skipped!
+      // Manual run only 3 hours later (< 5h cooldown) -> stuckCount is 0!
       const tooSoon = await monitor.runDigest({ nowMs: slot9Am + 3 * HOUR_MS });
-      assert.equal(tooSoon.status, 'empty');
-      assert.equal(sent.length, 1);
+      assert.equal(tooSoon.stuckCount, 0);
+      await waitForQueueIdle(queue);
 
       // 2nd scheduled run at 15:05 VN (6 hours later >= 5h cooldown) -> Remind #2
       const slot3Pm = slot9Am + 6 * HOUR_MS;
       const r2 = await monitor.checkScheduledSlot(slot3Pm);
-      assert.equal(r2?.status, 'enqueued');
+      assert.equal(r2?.stuckCount, 1);
       await waitForQueueIdle(queue);
-      assert.equal(sent.length, 2);
-      assert.ok(sent[1]?.includes('(Nhắc lần 2)'));
+      assert.ok(sent.at(-1)?.includes('(Nhắc lần 2)'));
 
       // 3rd scheduled run next morning 09:05 VN (+18 hours) -> Remind #3 (final!)
       const nextDay9Am = slot3Pm + 18 * HOUR_MS;
       const r3 = await monitor.checkScheduledSlot(nextDay9Am);
-      assert.equal(r3?.status, 'enqueued');
+      assert.equal(r3?.stuckCount, 1);
       await waitForQueueIdle(queue);
-      assert.equal(sent.length, 3);
-      assert.ok(sent[2]?.includes('(Nhắc lần 3)'));
+      assert.ok(sent.at(-1)?.includes('(Nhắc lần 3)'));
 
-      // Next 15:05 VN -> retired after 3 reminders, 0 further messages!
+      // Next 15:05 VN -> retired after 3 reminders, stuckCount is 0!
       const afterMax = await monitor.checkScheduledSlot(nextDay9Am + 6 * HOUR_MS);
-      assert.equal(afterMax?.status, 'empty');
-      assert.equal(sent.length, 3);
-      assert.equal((await monitor.getStatusSummary()).watchingProcessedCount, 0);
+      assert.equal(afterMax?.stuckCount, 0);
+      await waitForQueueIdle(queue);
+      assert.equal((await monitor.getStatusSummary(nextDay9Am + 6 * HOUR_MS)).watchingProcessedCount, 0);
     } finally {
       monitor.close();
       queue.stop();
@@ -381,14 +421,14 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       getOrderDetailsBatch: async () => new Map(),
     } as unknown as ShopeeService;
 
-    const nowMs = Date.UTC(2026, 11, 9, 7, 25, 0); // 14:25 VN
+    const nowMs = Date.now();
     const mockPancake = {
       isConfigured: () => true,
       fetchRecentOrders: async () => [
         {
           orderSn: '2612042EFVNCN5',
           orderStatus: 'TO_CONFIRM_RECEIVE',
-          rawStatus: 11,
+          rawStatus: 3,
           isShopeeOrder: true,
           eventTimeMs: nowMs - 4 * HOUR_MS,
           orderDetail: makeOrder('2612042EFVNCN5', 'TO_CONFIRM_RECEIVE', 326000),
@@ -396,7 +436,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
         {
           orderSn: '26120792XW2APQ',
           orderStatus: 'SHIPPED',
-          rawStatus: 9,
+          rawStatus: 2,
           isShopeeOrder: true,
           eventTimeMs: nowMs - 4 * HOUR_MS,
           orderDetail: makeOrder('26120792XW2APQ', 'SHIPPED', 326000),
@@ -404,7 +444,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
         {
           orderSn: '261207STUCKAPI',
           orderStatus: 'PROCESSED',
-          rawStatus: 8,
+          rawStatus: 9,
           isShopeeOrder: true,
           eventTimeMs: nowMs - 28 * HOUR_MS,
           trackingNumber: 'SPXVN777888',
@@ -419,6 +459,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       pancake: mockPancake,
       queue,
       logger: silentLogger,
+      deliveredWindowDays: 1,
       enableScheduler: false,
     });
 
@@ -431,7 +472,7 @@ describe('OrderMonitorService combined digest & anti-spam watchdog', () => {
       await waitForQueueIdle(queue);
       assert.equal(sent.length, 1);
       const msg = sent[0] ?? '';
-      assert.ok(msg.includes('✅ ĐƠN GIAO THÀNH CÔNG (7 NGÀY QUA): 1 đơn (326.000đ)'));
+      assert.ok(msg.includes('✅ SHOPEE — ĐƠN GIAO THÀNH CÔNG (1 NGÀY QUA): 1 đơn (326.000đ)'));
       assert.ok(msg.includes('2612042EFVNCN5'));
       assert.ok(msg.includes('261207STUCKAPI'));
       assert.equal(msg.includes('26120792XW2APQ'), false);

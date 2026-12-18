@@ -225,7 +225,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="value" id="statWatch">0</div>
         </div>
         <div class="stat">
-          <div class="label">Giao thành công (7 ngày)</div>
+          <div class="label">Giao thành công (1 ngày)</div>
           <div class="value" id="statDelivered">0</div>
         </div>
       </div>
@@ -544,12 +544,15 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const syncNote = d.pancakeSync?.error
           ? ' | ⚠️ Lỗi Pancake API: ' + d.pancakeSync.error
           : d.pancakeSync?.configured
-            ? ' | Pancake API đã kéo: ' + d.pancakeSync.fetchedCount + ' đơn'
-            : ' | (Chưa cấu hình PANCAKE_API_KEY/PANCAKE_SHOP_ID)';
+            ? ' | Pancake API: ' + d.pancakeSync.fetchedCount + ' đơn'
+            : '';
+        const wooNote = d.wooSync?.error
+          ? ' | ⚠️ Lỗi WooCommerce API: ' + d.wooSync.error
+          : '';
         showAlert(
           'actionAlert',
-          d.pancakeSync?.error ? 'err' : 'ok',
-          '✅ Đã gửi báo cáo vào nhóm Zalo! (Đơn thành công 7 ngày: ' + (d.deliveredCount ?? 0) + ', Đơn kẹt >24h: ' + (d.stuckCount ?? 0) + ')' + syncNote
+          d.pancakeSync?.error || d.wooSync?.error ? 'err' : 'ok',
+          '✅ Đã gửi báo cáo vào nhóm Zalo! (Shopee giao 1 ngày: ' + (d.deliveredCount ?? 0) + ', Shopee trì hoãn >24h: ' + (d.stuckCount ?? 0) + ', Website đang xử lý 1 ngày: ' + (d.wooProcessingCount ?? 0) + ')' + syncNote + wooNote
         );
         void loadStatus();
       } catch (err) {

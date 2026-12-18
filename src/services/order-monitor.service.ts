@@ -10,6 +10,10 @@ import type { PancakeService } from './pancake.service.js';
 import type { QueueService } from './queue.service.js';
 import type { ShopeeOrderDetail, ShopeeService } from './shopee.service.js';
 import type { StorageService } from './storage.service.js';
+import type {
+  WooCommerceService,
+  WooOrderSummary,
+} from './woocommerce.service.js';
 
 export const PROCESSED_WATCHLIST_KEY = 'shopee:watchlist:processed';
 export const DELIVERED_BATCH_KEY = 'shopee:batch:delivered';
@@ -67,8 +71,14 @@ export interface RunDigestResult {
   slotId?: string;
   deliveredCount: number;
   stuckCount: number;
+  wooProcessingCount: number;
   removedNonStuckCount: number;
   pancakeSync?: {
+    configured: boolean;
+    fetchedCount: number;
+    error?: string;
+  };
+  wooSync?: {
     configured: boolean;
     fetchedCount: number;
     error?: string;
@@ -79,6 +89,7 @@ export interface OrderMonitorServiceOptions {
   storage: StorageService;
   shopee: ShopeeService;
   pancake?: PancakeService;
+  woo?: WooCommerceService;
   queue: QueueService;
   logger: FastifyBaseLogger;
   deliveredStatusTrigger?: DeliveredTriggerStatus;
@@ -95,6 +106,7 @@ export class OrderMonitorService {
   private readonly storage: StorageService;
   private readonly shopee: ShopeeService;
   private readonly pancake?: PancakeService;
+  private readonly woo?: WooCommerceService;
   private readonly queue: QueueService;
   private readonly logger: FastifyBaseLogger;
   public readonly deliveredStatusTrigger: DeliveredTriggerStatus;
@@ -113,11 +125,12 @@ export class OrderMonitorService {
     this.storage = options.storage;
     this.shopee = options.shopee;
     this.pancake = options.pancake;
+    this.woo = options.woo;
     this.queue = options.queue;
     this.logger = options.logger;
     this.deliveredStatusTrigger =
       options.deliveredStatusTrigger ?? 'TO_CONFIRM_RECEIVE';
-    this.deliveredWindowDays = options.deliveredWindowDays ?? 7;
+    this.deliveredWindowDays = options.deliveredWindowDays ?? 1;
     this.digestHoursVn = options.digestHoursVn ?? [9, 15];
     this.stuckThresholdHours = options.stuckThresholdHours ?? 24;
     this.stuckCooldownHours = options.stuckCooldownHours ?? 5;
@@ -374,6 +387,7 @@ export class OrderMonitorService {
         slotId,
         deliveredCount: 0,
         stuckCount: 0,
+        wooProcessingCount: 0,
         removedNonStuckCount: 0,
       };
     }
@@ -391,13 +405,19 @@ export class OrderMonitorService {
             slotId,
             deliveredCount: 0,
             stuckCount: 0,
+            wooProcessingCount: 0,
             removedNonStuckCount: 0,
           };
         }
       }
 
-      // Live-sync recent orders from Pancake POS Open API if configured (captures historical & missed webhook orders)
-      const pancakeSync = await this.syncFromPancakeApi(nowMs);
+      // Live-sync recent orders from Pancake POS Open API & WordPress WooCommerce API in parallel
+      const [pancakeSync, wooResult] = await Promise.all([
+        this.syncFromPancakeApi(nowMs),
+        this.fetchRecentWooProcessingOrders(nowMs),
+      ]);
+      const wooProcessingOrders = wooResult.orders;
+      const wooSync = wooResult.sync;
 
       const rawDeliveredBatch =
         (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
@@ -521,9 +541,10 @@ export class OrderMonitorService {
       const digestMessage = formatCombinedDigestMessage({
         deliveredOrders: deliveredBatch,
         stuckOrders: confirmedStuckEntries,
+        wooProcessingOrders,
         stuckThresholdHours: this.stuckThresholdHours,
         deliveredWindowDays: this.deliveredWindowDays,
-        includeEmptySections: force,
+        includeEmptySections: true,
         nowMs,
       });
 
@@ -536,18 +557,15 @@ export class OrderMonitorService {
           );
         }
 
-        this.logger.info(
-          { slotId: slotId ?? 'manual', removedNonStuckCount },
-          'Digest check completed: 0 delivered orders and 0 stuck PROCESSED orders (skipping Zalo message)',
-        );
-
         return {
           status: 'empty',
           slotId,
           deliveredCount: 0,
           stuckCount: 0,
+          wooProcessingCount: 0,
           removedNonStuckCount,
           pancakeSync,
+          wooSync,
         };
       }
 
@@ -560,6 +578,7 @@ export class OrderMonitorService {
           slotId: slotId ?? 'manual',
           deliveredCount: deliveredBatch.length,
           stuckCount: confirmedStuckEntries.length,
+          wooProcessingCount: wooProcessingOrders.length,
         },
         onSuccess: async () => {
           // 1. Prune only delivered items older than rolling window (retain orders from last 7 days)
@@ -629,13 +648,64 @@ export class OrderMonitorService {
         slotId,
         deliveredCount: deliveredBatch.length,
         stuckCount: confirmedStuckEntries.length,
+        wooProcessingCount: wooProcessingOrders.length,
         removedNonStuckCount,
         pancakeSync,
+        wooSync,
       };
     } finally {
       if (!lockOwnedByQueue) {
         await this.storage.del(DIGEST_RUN_LOCK_KEY).catch(() => {});
       }
+    }
+  }
+
+  private async fetchRecentWooProcessingOrders(nowMs: number): Promise<{
+    orders: WooOrderSummary[];
+    sync: { configured: boolean; fetchedCount: number; error?: string };
+  }> {
+    if (!this.woo?.isApiConfigured()) {
+      return {
+        orders: [],
+        sync: { configured: false, fetchedCount: 0 },
+      };
+    }
+
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const cutoffMs = nowMs - oneDayMs;
+    const afterIso = new Date(cutoffMs).toISOString();
+
+    try {
+      const fetched = await this.woo.listOrders({
+        statuses: ['processing'],
+        perPage: 50,
+        after: afterIso,
+      });
+
+      const recent = fetched.filter((order) => {
+        const rawDate = order.dateCreatedGmt ?? order.dateCreated;
+        if (!rawDate) {
+          return true;
+        }
+        const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawDate);
+        const parsed = Date.parse(hasTz ? rawDate : `${rawDate}Z`);
+        return !Number.isFinite(parsed) || parsed >= cutoffMs;
+      });
+
+      return {
+        orders: recent,
+        sync: { configured: true, fetchedCount: recent.length },
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        { err },
+        'Failed to fetch recent WordPress processing orders during digest',
+      );
+      return {
+        orders: [],
+        sync: { configured: true, fetchedCount: 0, error: message },
+      };
     }
   }
 

@@ -74,6 +74,14 @@ export const woocommerceRoute: FastifyPluginAsync<WooCommerceRouteOptions> =
       },
     );
 
+    // Respond 200 to GET/HEAD probes (some WooCommerce versions / WordPress validators check URL reachability)
+    app.get('/webhooks/woocommerce', async (_request, reply) => {
+      return reply.code(200).send({
+        status: 'ok',
+        endpoint: '/webhooks/woocommerce',
+      });
+    });
+
     app.post('/webhooks/woocommerce', async (request, reply) => {
       const bodyObj =
         request.body && typeof request.body === 'object'

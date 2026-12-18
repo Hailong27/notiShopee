@@ -185,6 +185,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       storage,
       shopee,
       pancake,
+      woo,
       queue,
       logger: app.log.child({ module: 'order-monitor' }),
       deliveredStatusTrigger: env.SHOPEE_DELIVERED_STATUS,

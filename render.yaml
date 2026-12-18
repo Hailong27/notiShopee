@@ -49,7 +49,7 @@ services:
       - key: SHOPEE_DELIVERED_STATUS
         value: TO_CONFIRM_RECEIVE
       - key: SHOPEE_DELIVERED_WINDOW_DAYS
-        value: "7"
+        value: "1"
       - key: SHOPEE_DIGEST_HOURS_VN
         value: "9,15"
       - key: SHOPEE_STUCK_PROCESSED_HOURS

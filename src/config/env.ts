@@ -142,7 +142,7 @@ const envSchema = z
     ),
     SHOPEE_DELIVERED_WINDOW_DAYS: z.preprocess(
       emptyToUndefined,
-      z.coerce.number().int().min(1).max(30).default(7),
+      z.coerce.number().int().min(1).max(30).default(1),
     ),
     SHOPEE_DIGEST_HOURS_VN: csvVnHoursWithDefault('9,15'),
     SHOPEE_STUCK_PROCESSED_HOURS: z.preprocess(

@@ -1,4 +1,5 @@
 import type { ShopeeOrderDetail } from '../services/shopee.service.js';
+import type { WooOrderSummary } from '../services/woocommerce.service.js';
 
 const VIETNAM_TIMEZONE = 'Asia/Ho_Chi_Minh';
 
@@ -198,6 +199,7 @@ export interface StuckProcessedDigestEntry {
 export interface CombinedDigestOptions {
   deliveredOrders: DeliveredDigestEntry[];
   stuckOrders: StuckProcessedDigestEntry[];
+  wooProcessingOrders?: WooOrderSummary[];
   stuckThresholdHours: number;
   deliveredWindowDays?: number;
   includeEmptySections?: boolean;
@@ -215,58 +217,72 @@ export function formatCombinedDigestMessage(
   const {
     deliveredOrders,
     stuckOrders,
+    wooProcessingOrders = [],
     stuckThresholdHours,
-    deliveredWindowDays = 7,
-    includeEmptySections = false,
+    deliveredWindowDays = 1,
+    includeEmptySections = true,
     nowMs = Date.now(),
     maxItemsPerSection = DEFAULT_MAX_DIGEST_ITEMS,
   } = options;
 
-  if (!includeEmptySections && deliveredOrders.length === 0 && stuckOrders.length === 0) {
+  if (
+    !includeEmptySections &&
+    deliveredOrders.length === 0 &&
+    stuckOrders.length === 0 &&
+    wooProcessingOrders.length === 0
+  ) {
     return null;
   }
 
   const timeLabel = getVietnamDateParts(nowMs).formatted;
   const lines: string[] = [`📊 BÁO CÁO ĐƠN HÀNG ĐỊNH KỲ (${timeLabel})`];
 
+  // 1. Shopee Delivered Orders (last N days, default 1 day)
   if (deliveredOrders.length > 0 || includeEmptySections) {
-    const totalRevenue = deliveredOrders.reduce(
-      (sum, item) =>
-        sum + (Number.isFinite(item.totalAmount) ? item.totalAmount : 0),
-      0,
-    );
-
     lines.push('');
-    lines.push(
-      `✅ ĐƠN GIAO THÀNH CÔNG (${deliveredWindowDays} NGÀY QUA): ${deliveredOrders.length} đơn (${formatVnd(totalRevenue)})`,
-    );
-
-    const visibleDelivered = deliveredOrders.slice(0, maxItemsPerSection);
-    visibleDelivered.forEach((item, idx) => {
-      const carrierPart = item.carrier ? ` (${item.carrier})` : '';
+    if (deliveredOrders.length === 0) {
       lines.push(
-        `${idx + 1}. ${item.orderSn} — ${formatVnd(item.totalAmount)}${carrierPart}`,
+        `✅ SHOPEE — ĐƠN GIAO THÀNH CÔNG (${deliveredWindowDays} NGÀY QUA): Không có`,
       );
-      if (item.itemSummary) {
-        lines.push(`   • ${item.itemSummary}`);
-      }
-    });
+    } else {
+      const totalRevenue = deliveredOrders.reduce(
+        (sum, item) =>
+          sum + (Number.isFinite(item.totalAmount) ? item.totalAmount : 0),
+        0,
+      );
 
-    const hiddenDelivered = deliveredOrders.length - visibleDelivered.length;
-    if (hiddenDelivered > 0) {
-      lines.push(`... và ${hiddenDelivered} đơn đã giao khác.`);
+      lines.push(
+        `✅ SHOPEE — ĐƠN GIAO THÀNH CÔNG (${deliveredWindowDays} NGÀY QUA): ${deliveredOrders.length} đơn (${formatVnd(totalRevenue)})`,
+      );
+
+      const visibleDelivered = deliveredOrders.slice(0, maxItemsPerSection);
+      visibleDelivered.forEach((item, idx) => {
+        const carrierPart = item.carrier ? ` (${item.carrier})` : '';
+        lines.push(
+          `${idx + 1}. ${item.orderSn} — ${formatVnd(item.totalAmount)}${carrierPart}`,
+        );
+        if (item.itemSummary) {
+          lines.push(`   • ${item.itemSummary}`);
+        }
+      });
+
+      const hiddenDelivered = deliveredOrders.length - visibleDelivered.length;
+      if (hiddenDelivered > 0) {
+        lines.push(`... và ${hiddenDelivered} đơn đã giao khác.`);
+      }
     }
   }
 
+  // 2. Shopee Delayed / Stuck Orders (> 24h in PROCESSED)
   if (stuckOrders.length > 0 || includeEmptySections) {
     lines.push('');
     if (stuckOrders.length === 0) {
       lines.push(
-        `⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > ${stuckThresholdHours}H: 0 đơn (Tất cả đơn đều đúng tiến độ!)`,
+        `⏰ SHOPEE — ĐƠN TRÌ HOÃN (> ${stuckThresholdHours}H): Không có`,
       );
     } else {
       lines.push(
-        `⏰ ĐƠN KẸT "CHUẨN BỊ HÀNG" > ${stuckThresholdHours}H: ${stuckOrders.length} đơn`,
+        `⏰ SHOPEE — ĐƠN TRÌ HOÃN (> ${stuckThresholdHours}H): ${stuckOrders.length} đơn`,
       );
 
       const visibleStuck = stuckOrders.slice(0, maxItemsPerSection);
@@ -299,12 +315,52 @@ export function formatCombinedDigestMessage(
 
       const hiddenStuck = stuckOrders.length - visibleStuck.length;
       if (hiddenStuck > 0) {
-        lines.push(`... và ${hiddenStuck} đơn kẹt khác.`);
+        lines.push(`... và ${hiddenStuck} đơn trì hoãn khác.`);
       }
 
       lines.push(
         `👉 Kiểm tra đóng gói / giục bưu tá: ${SHOPEE_TOSHIP_PORTAL_URL}`,
       );
+    }
+  }
+
+  // 3. WordPress / WooCommerce Processing Orders (created within last 1 day -> remind to pack & ship)
+  if (wooProcessingOrders.length > 0 || includeEmptySections) {
+    lines.push('');
+    if (wooProcessingOrders.length === 0) {
+      lines.push(
+        '🌐 WEBSITE (WORDPRESS) — ĐƠN "ĐANG XỬ LÝ" (1 NGÀY QUA): Không có',
+      );
+    } else {
+      lines.push(
+        `🌐 WEBSITE (WORDPRESS) — ĐƠN "ĐANG XỬ LÝ" (1 NGÀY QUA): ${wooProcessingOrders.length} đơn`,
+      );
+      lines.push('📦 Nhắc đóng hàng và gửi cho shipper:');
+
+      const visibleWoo = wooProcessingOrders.slice(0, maxItemsPerSection);
+      visibleWoo.forEach((order, idx) => {
+        const phonePart = order.customerPhone ? ` (${order.customerPhone})` : '';
+        lines.push(
+          `${idx + 1}. #${order.number} — ${formatVnd(order.total)} — ${order.customerName}${phonePart}`,
+        );
+        if (order.items.length > 0) {
+          const first = order.items[0];
+          const extra = order.items.length - 1;
+          if (first) {
+            const varPart = first.variation ? ` [${first.variation}]` : '';
+            const extraPart = extra > 0 ? ` (+${extra} SP khác)` : '';
+            lines.push(`   • ${first.name}${varPart} x${first.quantity}${extraPart}`);
+          }
+        }
+        if (order.adminUrl) {
+          lines.push(`   • 🔗 ${order.adminUrl}`);
+        }
+      });
+
+      const hiddenWoo = wooProcessingOrders.length - visibleWoo.length;
+      if (hiddenWoo > 0) {
+        lines.push(`... và ${hiddenWoo} đơn Website đang xử lý khác.`);
+      }
     }
   }
 
