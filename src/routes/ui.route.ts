@@ -278,10 +278,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <div id="botSection" class="card hidden">
       <h2>4. Zalo Bot — Chọn Group nhận thông báo</h2>
       <p class="sub" style="margin-bottom: 12px;">
-        Bot đang chạy bằng <strong>Zalo Bot API chính thức</strong> (không lo hết hạn phiên hay khóa nick). Để lấy mã nhóm (<code>zgr-...</code>), hãy vào nhóm Zalo đã add bot, gửi 1 tin nhắn bất kỳ có tag <code>@TênBot</code> (hoặc <code>@TênBot /id</code>), rồi bấm nút bên dưới.
+        Bot đang chạy bằng <strong>Zalo Bot API chính thức</strong>. Để lấy mã nhóm (<code>zgr-...</code>): <strong>Bước 1</strong> bấm <em>Bật Webhook</em> → <strong>Bước 2</strong> vào nhóm Zalo nhắn <code>@TênBot /id</code> → <strong>Bước 3</strong> bấm <em>Tìm Group ID</em> rồi chọn nhóm.
       </p>
       <div class="row" style="margin-bottom: 10px;">
-        <button id="btnLoadBotChats">🔍 Tìm Group ID từ tin nhắn gần nhất</button>
+        <button id="btnSetBotWebhook" class="secondary">🔗 1. Bật Webhook nhận tin nhóm</button>
+        <button id="btnLoadBotChats">🔍 2. Tìm Group ID từ tin nhắn gần nhất</button>
       </div>
       <div class="row">
         <input id="botChatIdInput" type="text" placeholder="Hoặc dán trực tiếp Group ID (VD: zgr-...)..." />
@@ -325,6 +326,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     const wooSection = document.getElementById('wooSection');
     const wooOrderList = document.getElementById('wooOrderList');
     const botSection = document.getElementById('botSection');
+    const btnSetBotWebhook = document.getElementById('btnSetBotWebhook');
     const btnLoadBotChats = document.getElementById('btnLoadBotChats');
     const botChatIdInput = document.getElementById('botChatIdInput');
     const btnSaveBotChatId = document.getElementById('btnSaveBotChatId');
@@ -699,6 +701,22 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         btnLoadBotChats.disabled = false;
       }
     }
+
+    btnSetBotWebhook.addEventListener('click', async () => {
+      btnSetBotWebhook.disabled = true;
+      showAlert('botAlert', 'info', 'Đang đăng ký Webhook với Zalo Bot API...');
+      try {
+        const res = await apiFetch('/admin/zalo/bot/webhook', {
+          method: 'POST',
+          body: '{}',
+        });
+        showAlert('botAlert', 'ok', '✅ ' + (res.message || 'Đã bật Webhook thành công!'));
+      } catch (err) {
+        showAlert('botAlert', 'err', '❌ ' + err.message);
+      } finally {
+        btnSetBotWebhook.disabled = false;
+      }
+    });
 
     btnLoadBotChats.addEventListener('click', () => void loadBotChats(false));
     btnSaveBotChatId.addEventListener('click', () => void saveBotChatId(botChatIdInput.value, btnSaveBotChatId));

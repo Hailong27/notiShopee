@@ -19,6 +19,7 @@ import { formatVietnamTime } from '../utils/format-order.js';
 
 export interface AdminRouteOptions {
   adminSecret?: string;
+  zaloBotWebhookSecret?: string;
   storage: StorageService;
   zalo: ZaloService;
   shopee: ShopeeService;
@@ -81,6 +82,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
 ) => {
   const {
     adminSecret,
+    zaloBotWebhookSecret,
     storage,
     zalo,
     shopee,
@@ -242,6 +244,39 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       renderSync: result.renderSync,
       message: `Đã chọn Group ID ${result.chatId}. ${result.renderSync.message}`,
     });
+  });
+
+  app.post('/admin/zalo/bot/webhook', async (request, reply) => {
+    const body = (request.body ?? {}) as { url?: string };
+    const host = request.headers.host;
+    const derivedUrl =
+      body.url?.trim() ||
+      (host ? `https://${host}/webhooks/zalo-bot` : '');
+
+    if (!derivedUrl) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Không xác định được URL webhook HTTPS.',
+      });
+    }
+
+    try {
+      const result = await zalo.setBotWebhook(derivedUrl, zaloBotWebhookSecret);
+      return reply.code(200).send({
+        status: 'ok',
+        ...result,
+      });
+    } catch (err) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Đăng ký Webhook Zalo Bot thất bại.',
+      });
+    }
   });
 
   app.post('/admin/shopee/tokens', async (request, reply) => {

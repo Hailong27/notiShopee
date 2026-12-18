@@ -280,6 +280,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   app.register(adminRoute, {
     adminSecret: adminSecret || undefined,
+    zaloBotWebhookSecret: zaloBotWebhookSecret || undefined,
     storage,
     zalo,
     shopee,

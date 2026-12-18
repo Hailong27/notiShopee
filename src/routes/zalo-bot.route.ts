@@ -1,6 +1,9 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
-import type { ZaloService } from '../services/zalo.service.js';
+import {
+  extractBotChatFromUpdate,
+  type ZaloService,
+} from '../services/zalo.service.js';
 
 export interface ZaloBotRouteOptions {
   zalo: ZaloService;
@@ -53,37 +56,12 @@ export const zaloBotRoute: FastifyPluginAsync<ZaloBotRouteOptions> = async (
     }
 
     const body = asRecord(request.body);
-    const resultObj = asRecord(body?.result);
-    const msg =
-      asRecord(body?.message) ??
-      asRecord(resultObj?.message) ??
-      body;
+    const extracted = extractBotChatFromUpdate(request.body);
+    const chatId = extracted?.chatId ?? '';
 
-    const chat = asRecord(msg?.chat);
-    const from = asRecord(msg?.from);
-
-    const chatId =
-      typeof chat?.id === 'string' || typeof chat?.id === 'number'
-        ? String(chat.id).trim()
-        : '';
-
-    if (chatId) {
-      const chatType =
-        (typeof chat?.chat_type === 'string' && chat.chat_type) ||
-        (typeof chat?.type === 'string' && chat.type) ||
-        (chatId.startsWith('zgr-') ? 'GROUP' : 'PRIVATE');
-
-      const senderName =
-        (typeof from?.display_name === 'string' && from.display_name) ||
-        (typeof from?.first_name === 'string' && from.first_name) ||
-        (typeof from?.name === 'string' && from.name) ||
-        undefined;
-
-      const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
-      const rawDate = typeof msg?.date === 'number' ? msg.date : undefined;
-      const lastSeenAt = rawDate
-        ? new Date(rawDate > 1e12 ? rawDate : rawDate * 1000).toISOString()
-        : new Date().toISOString();
+    if (extracted && chatId) {
+      const { chatType, lastSender: senderName, lastText, lastSeenAt } = extracted;
+      const text = lastText ?? '';
 
       try {
         await zalo.recordDiscoveredBotChat({
@@ -124,6 +102,14 @@ export const zaloBotRoute: FastifyPluginAsync<ZaloBotRouteOptions> = async (
             );
           });
       }
+    } else {
+      request.log.info(
+        {
+          eventName: typeof body?.event_name === 'string' ? body.event_name : undefined,
+          topLevelKeys: body ? Object.keys(body) : [],
+        },
+        'Received Zalo Bot webhook event without recognizable chat_id',
+      );
     }
 
     return reply.code(200).send({

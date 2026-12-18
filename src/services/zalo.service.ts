@@ -43,6 +43,84 @@ export interface DiscoveredBotChat {
   lastSeenAt: string;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readIdString(value: unknown): string {
+  if (typeof value === 'string' || typeof value === 'number') {
+    return String(value).trim();
+  }
+  return '';
+}
+
+export function extractBotChatFromUpdate(raw: unknown): DiscoveredBotChat | null {
+  const item = asRecord(raw);
+  if (!item) return null;
+
+  const resultObj = asRecord(item.result);
+  const msg =
+    asRecord(item.message) ??
+    asRecord(resultObj?.message) ??
+    resultObj ??
+    item;
+
+  const chat = asRecord(msg.chat) ?? asRecord(item.chat);
+  const group = asRecord(msg.group) ?? asRecord(item.group);
+  const from =
+    asRecord(msg.from) ??
+    asRecord(msg.sender) ??
+    asRecord(item.from) ??
+    asRecord(item.sender);
+
+  const chatId =
+    readIdString(chat?.id) ||
+    readIdString(chat?.chat_id) ||
+    readIdString(msg.chat_id) ||
+    readIdString(group?.id) ||
+    readIdString(msg.group_id) ||
+    readIdString(item.chat_id) ||
+    readIdString(item.group_id);
+
+  if (!chatId) {
+    return null;
+  }
+
+  const rawType =
+    (typeof chat?.chat_type === 'string' && chat.chat_type) ||
+    (typeof chat?.type === 'string' && chat.type) ||
+    (typeof msg.chat_type === 'string' && msg.chat_type) ||
+    (chatId.startsWith('zgr-') ? 'GROUP' : 'PRIVATE');
+
+  const sender =
+    (typeof from?.display_name === 'string' && from.display_name) ||
+    (typeof from?.first_name === 'string' && from.first_name) ||
+    (typeof from?.name === 'string' && from.name) ||
+    undefined;
+
+  const text =
+    typeof msg.text === 'string' ? msg.text.trim().slice(0, 120) : undefined;
+  const rawDate =
+    typeof msg.date === 'number'
+      ? msg.date
+      : typeof msg.timestamp === 'number'
+        ? msg.timestamp
+        : undefined;
+  const lastSeenAt = rawDate
+    ? new Date(rawDate > 1e12 ? rawDate : rawDate * 1000).toISOString()
+    : new Date().toISOString();
+
+  return {
+    chatId,
+    chatType: rawType.toUpperCase(),
+    lastSender: sender,
+    lastText: text || undefined,
+    lastSeenAt,
+  };
+}
+
 export type ZaloQrSessionState =
   | 'idle'
   | 'generating'
@@ -569,16 +647,24 @@ export class ZaloService {
           accept: 'application/json',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ timeout: 0 }),
+        body: JSON.stringify({ timeout: 3 }),
         signal: AbortSignal.timeout(ZALO_BOT_UPDATES_TIMEOUT_MS),
       });
 
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
+        description?: string;
+        error_code?: number;
         result?: unknown;
       };
 
       if (!response.ok || payload.ok === false || !payload.result) {
+        if (!response.ok || payload.ok === false) {
+          this.logger.debug(
+            { status: response.status, errorCode: payload.error_code, description: payload.description },
+            'Zalo Bot getUpdates returned non-ok (normal if webhook is already configured)',
+          );
+        }
         return [];
       }
 
@@ -588,48 +674,10 @@ export class ZaloService {
 
       const discovered: DiscoveredBotChat[] = [];
       for (const raw of updates) {
-        if (!raw || typeof raw !== 'object') continue;
-        const item = raw as Record<string, unknown>;
-        const msg = (
-          item.message && typeof item.message === 'object' ? item.message : item
-        ) as Record<string, unknown>;
-        const chat = (
-          msg.chat && typeof msg.chat === 'object' ? msg.chat : null
-        ) as Record<string, unknown> | null;
-        const from = (
-          msg.from && typeof msg.from === 'object' ? msg.from : null
-        ) as Record<string, unknown> | null;
-
-        const chatId =
-          typeof chat?.id === 'string' || typeof chat?.id === 'number'
-            ? String(chat.id).trim()
-            : '';
-        if (!chatId) continue;
-
-        const rawType =
-          (typeof chat?.chat_type === 'string' && chat.chat_type) ||
-          (typeof chat?.type === 'string' && chat.type) ||
-          (chatId.startsWith('zgr-') ? 'GROUP' : 'PRIVATE');
-
-        const sender =
-          (typeof from?.display_name === 'string' && from.display_name) ||
-          (typeof from?.first_name === 'string' && from.first_name) ||
-          (typeof from?.name === 'string' && from.name) ||
-          undefined;
-
-        const text = typeof msg.text === 'string' ? msg.text.slice(0, 120) : undefined;
-        const rawDate = typeof msg.date === 'number' ? msg.date : undefined;
-        const lastSeenAt = rawDate
-          ? new Date(rawDate > 1e12 ? rawDate : rawDate * 1000).toISOString()
-          : new Date().toISOString();
-
-        discovered.push({
-          chatId,
-          chatType: rawType.toUpperCase(),
-          lastSender: sender,
-          lastText: text,
-          lastSeenAt,
-        });
+        const extracted = extractBotChatFromUpdate(raw);
+        if (extracted) {
+          discovered.push(extracted);
+        }
       }
 
       return discovered;
@@ -640,6 +688,63 @@ export class ZaloService {
       );
       return [];
     }
+  }
+
+  public async setBotWebhook(
+    webhookUrl: string,
+    secretToken?: string,
+  ): Promise<{ ok: boolean; webhookUrl: string; message: string }> {
+    if (this.mode !== 'bot' || !this.botToken) {
+      throw new ZaloPermanentError(
+        'Server chưa chạy ở chế độ Zalo Bot (thiếu biến ZALO_BOT_TOKEN).',
+      );
+    }
+
+    const trimmedUrl = webhookUrl.trim();
+    if (!trimmedUrl.startsWith('https://')) {
+      throw new ZaloPermanentError(
+        'Webhook URL của Zalo Bot bắt buộc phải dùng HTTPS.',
+      );
+    }
+
+    const endpoint = `${this.botApiBaseUrl}/bot${this.botToken}/setWebhook`;
+    const body: Record<string, string> = { url: trimmedUrl };
+    if (secretToken && secretToken.trim()) {
+      body.secret_token = secretToken.trim();
+    }
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ZALO_BOT_API_TIMEOUT_MS),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      description?: string;
+      error_code?: number;
+    };
+
+    if (!response.ok || payload.ok === false) {
+      const detail =
+        payload.description || `HTTP ${response.status}`;
+      throw new ZaloPermanentError(`Đăng ký Webhook Zalo Bot thất bại: ${detail}`);
+    }
+
+    this.logger.info(
+      { webhookUrl: trimmedUrl, hasSecret: Boolean(body.secret_token) },
+      'Registered Official Zalo Bot webhook successfully',
+    );
+
+    return {
+      ok: true,
+      webhookUrl: trimmedUrl,
+      message: `Đã bật Webhook Zalo Bot (${trimmedUrl}) thành công! Bây giờ hãy vào nhóm Zalo nhắn "@TênBot /id", bot sẽ tự trả về Group ID ngay.`,
+    };
   }
 
   public async setBotChatId(
