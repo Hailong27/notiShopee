@@ -49,9 +49,11 @@ services:
       - key: SHOPEE_DELIVERED_STATUS
         value: TO_CONFIRM_RECEIVE
       - key: SHOPEE_DELIVERED_WINDOW_DAYS
+        value: "7"
+      - key: SHOPEE_DIGEST_DAY_OF_WEEK_VN
         value: "1"
       - key: SHOPEE_DIGEST_HOURS_VN
-        value: "9,15"
+        value: "9"
       - key: SHOPEE_STUCK_PROCESSED_HOURS
         value: "24"
       - key: SHOPEE_STUCK_COOLDOWN_HOURS

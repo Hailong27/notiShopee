@@ -1,9 +1,13 @@
 import type { FastifyBaseLogger } from 'fastify';
 import {
   formatCombinedDigestMessage,
+  formatShopeeStatusVi,
   getVietnamDateParts,
+  getWeeklyReportWindow,
   summarizeOrderItems,
   type DeliveredDigestEntry,
+  type DigestOrderItem,
+  type ShopeePendingDigestEntry,
   type StuckProcessedDigestEntry,
 } from '../utils/format-order.js';
 import type { PancakeService } from './pancake.service.js';
@@ -22,11 +26,11 @@ export const DIGEST_SLOT_KEY_PREFIX = 'shopee:digest:slot:';
 export const DELIVERED_RECORDED_PREFIX = 'shopee:delivered:recorded:';
 
 const WATCHLIST_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
-const DELIVERED_BATCH_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days (entries pruned by rolling deliveredWindowDays)
+const DELIVERED_BATCH_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
 const DELIVERED_RECORDED_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
 const DIGEST_SLOT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
 const DIGEST_RUN_LOCK_TTL_SECONDS = 120; // 120 seconds
-const STALE_WATCH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // Auto-drop orders > 7 days old
+const STALE_WATCH_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const DEFAULT_SCHEDULER_INTERVAL_MS = 60_000;
 
 export const POST_PROCESSED_STATUSES = new Set([
@@ -38,6 +42,22 @@ export const POST_PROCESSED_STATUSES = new Set([
   'TO_RETURN',
 ]);
 
+const TERMINAL_SHOPEE_STATUSES = new Set([
+  'TO_CONFIRM_RECEIVE',
+  'COMPLETED',
+  'CANCELLED',
+  'IN_CANCEL',
+  'TO_RETURN',
+]);
+
+function extractDigestItems(order?: ShopeeOrderDetail): DigestOrderItem[] {
+  return (order?.item_list ?? []).map((item) => ({
+    name: item.item_name?.trim() || 'Sản phẩm',
+    variation: item.model_name?.trim() || undefined,
+    quantity: Math.max(1, Math.round(Number(item.model_quantity_purchased ?? 1) || 1)),
+  }));
+}
+
 export type DeliveredTriggerStatus = 'TO_CONFIRM_RECEIVE' | 'COMPLETED' | 'OFF';
 
 export interface ProcessedWatchRecord {
@@ -48,6 +68,8 @@ export interface ProcessedWatchRecord {
   trackingNumber?: string;
   carrier?: string;
   totalAmount?: number;
+  statusLabel?: string;
+  items?: DigestOrderItem[];
   itemSummary?: string;
 }
 
@@ -58,6 +80,7 @@ export interface OrderMonitorStatus {
   pendingDeliveredCount: number;
   deliveredStatusTrigger: DeliveredTriggerStatus;
   deliveredWindowDays: number;
+  digestDayOfWeekVn: number;
   digestHoursVn: number[];
   stuckThresholdHours: number;
   stuckCooldownHours: number;
@@ -69,9 +92,13 @@ export interface RunDigestResult {
   status: 'enqueued' | 'sent' | 'failed' | 'empty' | 'locked' | 'slot_already_sent';
   jobId?: string;
   slotId?: string;
+  rangeLabel?: string;
   deliveryError?: string;
   deliveredCount: number;
+  pendingShopeeCount: number;
   stuckCount: number;
+  wooCompletedCount: number;
+  wooIncompleteCount: number;
   wooProcessingCount: number;
   removedNonStuckCount: number;
   pancakeSync?: {
@@ -95,6 +122,7 @@ export interface OrderMonitorServiceOptions {
   logger: FastifyBaseLogger;
   deliveredStatusTrigger?: DeliveredTriggerStatus;
   deliveredWindowDays?: number;
+  digestDayOfWeekVn?: number;
   digestHoursVn?: number[];
   stuckThresholdHours?: number;
   stuckCooldownHours?: number;
@@ -112,6 +140,7 @@ export class OrderMonitorService {
   private readonly logger: FastifyBaseLogger;
   public readonly deliveredStatusTrigger: DeliveredTriggerStatus;
   public readonly deliveredWindowDays: number;
+  public readonly digestDayOfWeekVn: number;
   public readonly digestHoursVn: number[];
   public readonly stuckThresholdHours: number;
   public readonly stuckCooldownHours: number;
@@ -131,8 +160,9 @@ export class OrderMonitorService {
     this.logger = options.logger;
     this.deliveredStatusTrigger =
       options.deliveredStatusTrigger ?? 'TO_CONFIRM_RECEIVE';
-    this.deliveredWindowDays = options.deliveredWindowDays ?? 1;
-    this.digestHoursVn = options.digestHoursVn ?? [9, 15];
+    this.deliveredWindowDays = options.deliveredWindowDays ?? 7;
+    this.digestDayOfWeekVn = options.digestDayOfWeekVn ?? 1; // 1 = Monday (Thứ 2)
+    this.digestHoursVn = options.digestHoursVn ?? [9];
     this.stuckThresholdHours = options.stuckThresholdHours ?? 24;
     this.stuckCooldownHours = options.stuckCooldownHours ?? 5;
     this.stuckMaxReminders = options.stuckMaxReminders ?? 3;
@@ -195,6 +225,9 @@ export class OrderMonitorService {
 
     const itemSummary =
       summarizeOrderItems(params.orderDetail) || existing?.itemSummary;
+    const extractedItems = extractDigestItems(params.orderDetail);
+    const items =
+      extractedItems.length > 0 ? extractedItems : existing?.items;
 
     const totalAmount =
       typeof params.orderDetail?.total_amount === 'number'
@@ -210,6 +243,8 @@ export class OrderMonitorService {
       trackingNumber: params.trackingNumber || existing?.trackingNumber,
       carrier,
       totalAmount,
+      statusLabel: existing?.statusLabel || 'Đang chuẩn bị',
+      items,
       itemSummary,
     };
 
@@ -285,6 +320,7 @@ export class OrderMonitorService {
       (item) => nowMs - item.deliveredAt <= this.deliveredWindowMs,
     );
 
+    const extractedItems = extractDigestItems(params.orderDetail);
     const entry: DeliveredDigestEntry = {
       orderSn,
       deliveredAt: params.deliveredAtMs ?? nowMs,
@@ -296,6 +332,10 @@ export class OrderMonitorService {
         params.orderDetail?.shipping_carrier?.trim() ||
         params.orderDetail?.package_list?.[0]?.shipping_carrier?.trim() ||
         'Chưa cập nhật',
+      statusLabel: formatShopeeStatusVi(
+        params.orderDetail?.order_status || 'TO_CONFIRM_RECEIVE',
+      ),
+      items: extractedItems.length > 0 ? extractedItems : undefined,
       itemSummary: summarizeOrderItems(params.orderDetail) || undefined,
     };
 
@@ -328,6 +368,7 @@ export class OrderMonitorService {
       pendingDeliveredCount: recentDeliveredCount,
       deliveredStatusTrigger: this.deliveredStatusTrigger,
       deliveredWindowDays: this.deliveredWindowDays,
+      digestDayOfWeekVn: this.digestDayOfWeekVn,
       digestHoursVn: this.digestHoursVn,
       stuckThresholdHours: this.stuckThresholdHours,
       stuckCooldownHours: this.stuckCooldownHours,
@@ -338,6 +379,12 @@ export class OrderMonitorService {
 
   public async checkScheduledSlot(nowMs = Date.now()): Promise<RunDigestResult | null> {
     const vnParts = getVietnamDateParts(nowMs);
+    if (
+      this.digestDayOfWeekVn >= 0 &&
+      vnParts.dayOfWeek !== this.digestDayOfWeekVn
+    ) {
+      return null;
+    }
     if (!this.digestHoursVn.includes(vnParts.hour)) {
       return null;
     }
@@ -388,7 +435,10 @@ export class OrderMonitorService {
         status: 'locked',
         slotId,
         deliveredCount: 0,
+        pendingShopeeCount: 0,
         stuckCount: 0,
+        wooCompletedCount: 0,
+        wooIncompleteCount: 0,
         wooProcessingCount: 0,
         removedNonStuckCount: 0,
       };
@@ -406,36 +456,56 @@ export class OrderMonitorService {
             status: 'slot_already_sent',
             slotId,
             deliveredCount: 0,
+            pendingShopeeCount: 0,
             stuckCount: 0,
+            wooCompletedCount: 0,
+            wooIncompleteCount: 0,
             wooProcessingCount: 0,
             removedNonStuckCount: 0,
           };
         }
       }
 
+      const reportWindow = getWeeklyReportWindow(nowMs, this.deliveredWindowDays);
+
       // Live-sync recent orders from Pancake POS Open API & WordPress WooCommerce API in parallel
-      const [pancakeSync, wooResult] = await Promise.all([
-        this.syncFromPancakeApi(nowMs),
-        this.fetchRecentWooProcessingOrders(nowMs),
+      const [pancakeResult, wooResult] = await Promise.all([
+        this.syncFromPancakeApi(nowMs, reportWindow.startMs),
+        this.fetchWeeklyWooOrders(nowMs, reportWindow.startMs),
       ]);
-      const wooProcessingOrders = wooResult.orders;
+      const pancakeSync = pancakeResult.sync;
+      const wooCompletedOrders = wooResult.completedOrders;
+      const wooIncompleteOrders = wooResult.incompleteOrders;
       const wooSync = wooResult.sync;
 
+      // 1. Merge Shopee completed orders (live Pancake + cached delivered batch in window)
       const rawDeliveredBatch =
         (await this.storage.get<DeliveredDigestEntry[]>(DELIVERED_BATCH_KEY)) ??
         [];
-      const deliveredBatch = rawDeliveredBatch
-        .filter((item) => nowMs - item.deliveredAt <= this.deliveredWindowMs)
-        .sort((a, b) => b.deliveredAt - a.deliveredAt);
+      const cachedDelivered = rawDeliveredBatch.filter(
+        (item) => item.deliveredAt >= reportWindow.startMs && item.deliveredAt <= nowMs,
+      );
 
-      if (deliveredBatch.length !== rawDeliveredBatch.length) {
+      if (cachedDelivered.length !== rawDeliveredBatch.length) {
         await this.storage.set(
           DELIVERED_BATCH_KEY,
-          deliveredBatch,
+          cachedDelivered,
           DELIVERED_BATCH_TTL_SECONDS,
         );
       }
 
+      const deliveredMap = new Map<string, DeliveredDigestEntry>();
+      for (const item of cachedDelivered) {
+        deliveredMap.set(item.orderSn, item);
+      }
+      for (const item of pancakeResult.completedOrders) {
+        deliveredMap.set(item.orderSn, item);
+      }
+      const deliveredBatch = Array.from(deliveredMap.values()).sort(
+        (a, b) => b.deliveredAt - a.deliveredAt,
+      );
+
+      // 2. Check cached PROCESSED watchlist (for Shopee Open API webhook shops)
       const watchlist =
         (await this.storage.get<ProcessedWatchMap>(PROCESSED_WATCHLIST_KEY)) ??
         {};
@@ -447,7 +517,6 @@ export class OrderMonitorService {
       for (const [orderSn, record] of Object.entries(watchlist)) {
         const ageMs = nowMs - record.processedAt;
 
-        // Drop ancient records (> 7 days) or exhausted reminders
         if (ageMs > STALE_WATCH_MAX_AGE_MS || record.remindCount >= this.stuckMaxReminders) {
           delete watchlist[orderSn];
           watchlistModified = true;
@@ -508,6 +577,10 @@ export class OrderMonitorService {
             if (summary) {
               record.itemSummary = summary;
             }
+            const extracted = extractDigestItems(liveOrder);
+            if (extracted.length > 0) {
+              record.items = extracted;
+            }
             watchlistModified = true;
           }
 
@@ -524,6 +597,8 @@ export class OrderMonitorService {
             totalAmount: record.totalAmount,
             carrier: record.carrier,
             trackingNumber: record.trackingNumber,
+            statusLabel: record.statusLabel || 'Đang chuẩn bị',
+            items: record.items,
             itemSummary: record.itemSummary,
           });
         }
@@ -537,15 +612,33 @@ export class OrderMonitorService {
         );
       }
 
-      // Sort oldest waiting orders first
-      confirmedStuckEntries.sort((a, b) => a.processedAt - b.processedAt);
+      // Merge Shopee unfinished orders (live Pancake unfinished orders + confirmed watchlist)
+      const pendingShopeeMap = new Map<string, ShopeePendingDigestEntry>();
+      for (const s of confirmedStuckEntries) {
+        pendingShopeeMap.set(s.orderSn, {
+          orderSn: s.orderSn,
+          eventAt: s.processedAt,
+          totalAmount: s.totalAmount ?? 0,
+          carrier: s.carrier || 'Chưa cập nhật',
+          statusLabel: s.statusLabel || 'Đang chuẩn bị',
+          items: s.items,
+          itemSummary: s.itemSummary,
+        });
+      }
+      for (const p of pancakeResult.pendingOrders) {
+        pendingShopeeMap.set(p.orderSn, p);
+      }
+      const pendingShopeeOrders = Array.from(pendingShopeeMap.values()).sort(
+        (a, b) => b.eventAt - a.eventAt,
+      );
 
       const digestMessage = formatCombinedDigestMessage({
         deliveredOrders: deliveredBatch,
-        stuckOrders: confirmedStuckEntries,
-        wooProcessingOrders,
-        stuckThresholdHours: this.stuckThresholdHours,
+        pendingShopeeOrders,
+        wooCompletedOrders,
+        wooIncompleteOrders,
         deliveredWindowDays: this.deliveredWindowDays,
+        rangeLabel: reportWindow.rangeLabel,
         includeEmptySections: true,
         nowMs,
       });
@@ -562,8 +655,12 @@ export class OrderMonitorService {
         return {
           status: 'empty',
           slotId,
+          rangeLabel: reportWindow.rangeLabel,
           deliveredCount: 0,
+          pendingShopeeCount: 0,
           stuckCount: 0,
+          wooCompletedCount: 0,
+          wooIncompleteCount: 0,
           wooProcessingCount: 0,
           removedNonStuckCount,
           pancakeSync,
@@ -589,15 +686,16 @@ export class OrderMonitorService {
       const jobId = this.queue.enqueue(digestMessage, undefined, {
         dryRun: options?.dryRun,
         meta: {
-          type: 'combined_digest',
+          type: 'weekly_digest',
           slotId: slotId ?? 'manual',
+          rangeLabel: reportWindow.rangeLabel,
           deliveredCount: deliveredBatch.length,
-          stuckCount: confirmedStuckEntries.length,
-          wooProcessingCount: wooProcessingOrders.length,
+          pendingShopeeCount: pendingShopeeOrders.length,
+          wooCompletedCount: wooCompletedOrders.length,
+          wooIncompleteCount: wooIncompleteOrders.length,
         },
         onSuccess: async () => {
           settleDelivery({ ok: true });
-          // 1. Prune only delivered items older than rolling window (retain orders from last 7 days)
           const latestDelivered =
             (await this.storage.get<DeliveredDigestEntry[]>(
               DELIVERED_BATCH_KEY,
@@ -613,7 +711,6 @@ export class OrderMonitorService {
             );
           }
 
-          // 2. Update remindCount and lastRemindedAt for alerted stuck orders
           if (alertedStuckSns.length > 0) {
             const latestWatchlist =
               (await this.storage.get<ProcessedWatchMap>(
@@ -637,15 +734,17 @@ export class OrderMonitorService {
             );
           }
 
-          // 3. Mark scheduled slot as completed
           if (slotId) {
             await this.storage.set(
               `${DIGEST_SLOT_KEY_PREFIX}${slotId}`,
               {
                 slotId,
                 sentAt: new Date().toISOString(),
+                rangeLabel: reportWindow.rangeLabel,
                 deliveredCount: deliveredBatch.length,
-                stuckCount: confirmedStuckEntries.length,
+                pendingShopeeCount: pendingShopeeOrders.length,
+                wooCompletedCount: wooCompletedOrders.length,
+                wooIncompleteCount: wooIncompleteOrders.length,
               },
               DIGEST_SLOT_TTL_SECONDS,
             );
@@ -674,10 +773,14 @@ export class OrderMonitorService {
           status: outcome.ok ? 'sent' : 'failed',
           jobId,
           slotId,
+          rangeLabel: reportWindow.rangeLabel,
           deliveryError: outcome.error,
           deliveredCount: deliveredBatch.length,
-          stuckCount: confirmedStuckEntries.length,
-          wooProcessingCount: wooProcessingOrders.length,
+          pendingShopeeCount: pendingShopeeOrders.length,
+          stuckCount: pendingShopeeOrders.length,
+          wooCompletedCount: wooCompletedOrders.length,
+          wooIncompleteCount: wooIncompleteOrders.length,
+          wooProcessingCount: wooIncompleteOrders.length,
           removedNonStuckCount,
           pancakeSync,
           wooSync,
@@ -688,9 +791,13 @@ export class OrderMonitorService {
         status: 'enqueued',
         jobId,
         slotId,
+        rangeLabel: reportWindow.rangeLabel,
         deliveredCount: deliveredBatch.length,
-        stuckCount: confirmedStuckEntries.length,
-        wooProcessingCount: wooProcessingOrders.length,
+        pendingShopeeCount: pendingShopeeOrders.length,
+        stuckCount: pendingShopeeOrders.length,
+        wooCompletedCount: wooCompletedOrders.length,
+        wooIncompleteCount: wooIncompleteOrders.length,
+        wooProcessingCount: wooIncompleteOrders.length,
         removedNonStuckCount,
         pancakeSync,
         wooSync,
@@ -702,69 +809,92 @@ export class OrderMonitorService {
     }
   }
 
-  private async fetchRecentWooProcessingOrders(nowMs: number): Promise<{
-    orders: WooOrderSummary[];
+  private async fetchWeeklyWooOrders(
+    nowMs: number,
+    startMs: number,
+  ): Promise<{
+    completedOrders: WooOrderSummary[];
+    incompleteOrders: WooOrderSummary[];
     sync: { configured: boolean; fetchedCount: number; error?: string };
   }> {
     if (!this.woo?.isApiConfigured()) {
       return {
-        orders: [],
+        completedOrders: [],
+        incompleteOrders: [],
         sync: { configured: false, fetchedCount: 0 },
       };
     }
 
-    const oneDayMs = 24 * 60 * 60 * 1000;
-    const cutoffMs = nowMs - oneDayMs;
-    const afterIso = new Date(cutoffMs).toISOString();
+    const afterIso = new Date(startMs).toISOString();
 
     try {
       const fetched = await this.woo.listOrders({
-        statuses: ['processing'],
+        statuses: ['completed', 'on-hold', 'processing', 'pending'],
         perPage: 50,
         after: afterIso,
       });
 
-      const recent = fetched.filter((order) => {
+      const inWindow = fetched.filter((order) => {
         const rawDate = order.dateCreatedGmt ?? order.dateCreated;
         if (!rawDate) {
           return true;
         }
         const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawDate);
         const parsed = Date.parse(hasTz ? rawDate : `${rawDate}Z`);
-        return !Number.isFinite(parsed) || parsed >= cutoffMs;
+        return !Number.isFinite(parsed) || (parsed >= startMs && parsed <= nowMs);
+      });
+
+      const completedOrders = inWindow.filter(
+        (o) => o.status.toLowerCase() === 'completed',
+      );
+      const incompleteOrders = inWindow.filter((o) => {
+        const st = o.status.toLowerCase();
+        return st === 'on-hold' || st === 'processing' || st === 'pending';
       });
 
       return {
-        orders: recent,
-        sync: { configured: true, fetchedCount: recent.length },
+        completedOrders,
+        incompleteOrders,
+        sync: { configured: true, fetchedCount: inWindow.length },
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         { err },
-        'Failed to fetch recent WordPress processing orders during digest',
+        'Failed to fetch weekly WordPress orders during digest',
       );
       return {
-        orders: [],
+        completedOrders: [],
+        incompleteOrders: [],
         sync: { configured: true, fetchedCount: 0, error: message },
       };
     }
   }
 
-  private async syncFromPancakeApi(nowMs: number): Promise<{
-    configured: boolean;
-    fetchedCount: number;
-    error?: string;
+  private async syncFromPancakeApi(
+    nowMs: number,
+    startMs: number,
+  ): Promise<{
+    completedOrders: DeliveredDigestEntry[];
+    pendingOrders: ShopeePendingDigestEntry[];
+    sync: { configured: boolean; fetchedCount: number; error?: string };
   }> {
     if (!this.pancake?.isConfigured()) {
-      return { configured: false, fetchedCount: 0 };
+      return {
+        completedOrders: [],
+        pendingOrders: [],
+        sync: { configured: false, fetchedCount: 0 },
+      };
     }
 
     try {
       const orders = await this.pancake.fetchRecentOrders({
-        lookbackDays: this.deliveredWindowDays + 1,
+        lookbackDays: Math.max(14, this.deliveredWindowDays + 2),
         nowMs,
       });
+
+      const completedOrders: DeliveredDigestEntry[] = [];
+      const pendingOrders: ShopeePendingDigestEntry[] = [];
 
       for (const order of orders) {
         if (this.isPostProcessedStatus(order.orderStatus)) {
@@ -780,26 +910,65 @@ export class OrderMonitorService {
           });
         }
 
+        const carrier =
+          order.orderDetail.shipping_carrier?.trim() ||
+          order.orderDetail.package_list?.[0]?.shipping_carrier?.trim() ||
+          'Chưa cập nhật';
+        const totalAmount =
+          typeof order.orderDetail.total_amount === 'number'
+            ? order.orderDetail.total_amount
+            : 0;
+        const items = extractDigestItems(order.orderDetail);
+        const itemSummary = summarizeOrderItems(order.orderDetail) || undefined;
+
         if (
           this.isDeliveredTrigger(order.orderStatus) &&
-          nowMs - order.eventTimeMs <= this.deliveredWindowMs
+          order.eventTimeMs >= startMs &&
+          order.eventTimeMs <= nowMs
         ) {
           await this.recordDeliveredOrder({
             orderSn: order.orderSn,
             deliveredAtMs: order.eventTimeMs,
             orderDetail: order.orderDetail,
           });
+          completedOrders.push({
+            orderSn: order.orderSn,
+            deliveredAt: order.eventTimeMs,
+            totalAmount,
+            carrier,
+            statusLabel: formatShopeeStatusVi(order.orderStatus, order.rawStatus),
+            items: items.length > 0 ? items : undefined,
+            itemSummary,
+          });
+        } else if (!TERMINAL_SHOPEE_STATUSES.has(order.orderStatus)) {
+          pendingOrders.push({
+            orderSn: order.orderSn,
+            eventAt: order.eventTimeMs,
+            totalAmount,
+            carrier,
+            statusLabel: formatShopeeStatusVi(order.orderStatus, order.rawStatus),
+            items: items.length > 0 ? items : undefined,
+            itemSummary,
+          });
         }
       }
 
-      return { configured: true, fetchedCount: orders.length };
+      return {
+        completedOrders,
+        pendingOrders,
+        sync: { configured: true, fetchedCount: orders.length },
+      };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.warn(
         { err },
         'Failed to sync recent orders from Pancake POS Open API; continuing with cached storage data',
       );
-      return { configured: true, fetchedCount: 0, error: message };
+      return {
+        completedOrders: [],
+        pendingOrders: [],
+        sync: { configured: true, fetchedCount: 0, error: message },
+      };
     }
   }
 }

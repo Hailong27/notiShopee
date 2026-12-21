@@ -208,6 +208,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       logger: app.log.child({ module: 'order-monitor' }),
       deliveredStatusTrigger: env.SHOPEE_DELIVERED_STATUS,
       deliveredWindowDays: env.SHOPEE_DELIVERED_WINDOW_DAYS,
+      digestDayOfWeekVn: env.SHOPEE_DIGEST_DAY_OF_WEEK_VN,
       digestHoursVn: env.SHOPEE_DIGEST_HOURS_VN,
       stuckThresholdHours: env.SHOPEE_STUCK_PROCESSED_HOURS,
       stuckCooldownHours: env.SHOPEE_STUCK_COOLDOWN_HOURS,

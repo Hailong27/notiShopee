@@ -553,7 +553,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             const wooNote = d.wooSync?.error ? ' | Lỗi WooCommerce API: ' + d.wooSync.error : '';
             setActionBanner({
               type: d.pancakeSync?.error || d.wooSync?.error ? 'warning' : 'success',
-              text: 'Đã gửi báo cáo vào nhóm Zalo (Shopee giao 1 ngày: ' + (d.deliveredCount ?? 0) + ', Shopee trì hoãn >24h: ' + (d.stuckCount ?? 0) + ', WordPress đang xử lý 1 ngày: ' + (d.wooProcessingCount ?? 0) + ')' + syncNote + wooNote,
+              text: 'Đã gửi báo cáo tuần (' + (d.rangeLabel || '1 tuần qua') + ') vào nhóm Zalo — Shopee hoàn thành: ' + (d.deliveredCount ?? 0) + ', Shopee chưa hoàn thành: ' + (d.pendingShopeeCount ?? d.stuckCount ?? 0) + ', Website hoàn thành: ' + (d.wooCompletedCount ?? 0) + ', Website chưa hoàn thành: ' + (d.wooIncompleteCount ?? d.wooProcessingCount ?? 0) + syncNote + wooNote,
             });
             void loadAdminStatus();
           } catch (err) {
@@ -1147,7 +1147,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                           ),
                           h(Col, { xs: 12, sm: 6, xl: 4 },
                             h(Card, { className: 'stat-card h-full', size: 'small' },
-                              h(Statistic, { title: 'Giao 1 ngày', value: statusData?.monitor?.pendingDeliveredCount ?? 0, valueStyle: { fontSize: 18, fontWeight: 800 } })
+                              h(Statistic, { title: 'Giao 1 tuần', value: statusData?.monitor?.pendingDeliveredCount ?? 0, valueStyle: { fontSize: 18, fontWeight: 800 } })
                             )
                           )
                         ),
