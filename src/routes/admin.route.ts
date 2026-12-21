@@ -98,7 +98,7 @@ const loginBodySchema = z.object({
   password: z.string().min(1, 'Vui lòng nhập mật khẩu'),
 });
 
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 function secureEquals(provided: string, expected: string): boolean {
   const providedDigest = createHash('sha256').update(provided, 'utf8').digest();

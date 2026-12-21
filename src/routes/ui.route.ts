@@ -188,6 +188,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         Col,
         Statistic,
         Button,
+        Checkbox,
         Input,
         Select,
         Table,
@@ -206,7 +207,27 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       const { Sider, Header, Content } = Layout;
       const { Title, Text } = Typography;
       const TOKEN_KEY = 'noti_auth_token';
+      const SAVED_USER_KEY = 'noti_saved_username';
       const LOGO_URL = 'https://matonglenmen.vn/wp-content/uploads/2026/11/logo-moc-an-e1793869201898-300x151.png';
+
+      function getStoredToken() {
+        return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
+      }
+
+      function saveStoredToken(token, remember) {
+        if (remember) {
+          localStorage.setItem(TOKEN_KEY, token);
+          sessionStorage.removeItem(TOKEN_KEY);
+        } else {
+          sessionStorage.setItem(TOKEN_KEY, token);
+          localStorage.removeItem(TOKEN_KEY);
+        }
+      }
+
+      function clearStoredToken() {
+        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
 
       function formatVnd(amount) {
         const n = Math.round(Number(amount) || 0);
@@ -384,7 +405,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 
         const handleLogout = useCallback((notice) => {
           stopQrPolling();
-          sessionStorage.removeItem(TOKEN_KEY);
+          clearStoredToken();
           setDrawerOpen(false);
           setUser(null);
           setStatusData(null);
@@ -396,7 +417,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }, [stopQrPolling]);
 
         const apiFetch = useCallback(async (path, options = {}) => {
-          const token = sessionStorage.getItem(TOKEN_KEY) || '';
+          const token = getStoredToken();
           const headers = Object.assign(
             token ? { authorization: 'Bearer ' + token } : {},
             options.body ? { 'content-type': 'application/json' } : {},
@@ -476,7 +497,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         }, []);
 
         useEffect(() => {
-          const saved = sessionStorage.getItem(TOKEN_KEY);
+          const saved = getStoredToken();
           if (!saved) {
             setAuthChecked(true);
             return;
@@ -515,14 +536,21 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           setLoginLoading(true);
           setLoginError('');
           try {
+            const cleanUsername = String(values.username || '').trim();
+            const remember = Boolean(values.remember);
             const res = await apiFetch('/auth/login', {
               method: 'POST',
               body: JSON.stringify({
-                username: String(values.username || '').trim(),
+                username: cleanUsername,
                 password: String(values.password || ''),
               }),
             });
-            sessionStorage.setItem(TOKEN_KEY, res.token);
+            saveStoredToken(res.token, remember);
+            if (remember) {
+              localStorage.setItem(SAVED_USER_KEY, cleanUsername);
+            } else {
+              localStorage.removeItem(SAVED_USER_KEY);
+            }
             setUser(res.user);
             setActiveTab('shopee');
             message.success('Đăng nhập thành công');
@@ -961,7 +989,15 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                 h('div', { className: 'h-1 -mx-6 -mt-6 mb-5 bg-gradient-to-r from-[#d69f31] via-[#dd9933] to-[#38b208]' }),
                 h(BrandLogo, { subtitle: 'Mật Ong Lên Men Mộc An' }),
                 h(Divider, { className: 'my-4' }),
-                h(Form, { layout: 'vertical', onFinish: onLoginFinish, requiredMark: false },
+                h(Form, {
+                  layout: 'vertical',
+                  onFinish: onLoginFinish,
+                  requiredMark: false,
+                  initialValues: {
+                    username: localStorage.getItem(SAVED_USER_KEY) || '',
+                    remember: true,
+                  },
+                },
                   h(Form.Item, {
                     label: 'Tên đăng nhập',
                     name: 'username',
@@ -972,6 +1008,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                     name: 'password',
                     rules: [{ required: true, message: 'Vui lòng nhập mật khẩu' }],
                   }, h(Input.Password, { size: 'large', placeholder: 'Nhập mật khẩu truy cập...', autoComplete: 'current-password' })),
+                  h(Form.Item, {
+                    name: 'remember',
+                    valuePropName: 'checked',
+                    style: { marginBottom: 16 },
+                  }, h(Checkbox, null, 'Lưu mật khẩu (tự động đăng nhập trong 30 ngày)')),
                   loginError ? h(Alert, { type: 'error', showIcon: true, message: loginError, className: 'mb-4' }) : null,
                   h(Button, {
                     type: 'primary',
