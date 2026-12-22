@@ -189,6 +189,7 @@ export class ZaloPermanentError extends Error {
 export interface ZaloServiceOptions {
   storage: StorageService;
   logger: FastifyBaseLogger;
+  nodeEnv?: 'development' | 'production' | 'test';
   botToken?: string;
   botChatId?: string;
   botApiBaseUrl?: string;
@@ -355,6 +356,7 @@ export function decodeZaloCredentials(b64: string): Credentials {
 export class ZaloService {
   private readonly storage: StorageService;
   private readonly logger: FastifyBaseLogger;
+  private readonly nodeEnv: 'development' | 'production' | 'test';
   private readonly botToken?: string;
   private readonly envBotChatId?: string;
   private readonly botApiBaseUrl: string;
@@ -387,6 +389,7 @@ export class ZaloService {
   constructor(options: ZaloServiceOptions) {
     this.storage = options.storage;
     this.logger = options.logger;
+    this.nodeEnv = options.nodeEnv ?? 'development';
     this.botToken =
       options.botToken?.trim().replace(/^bot(?=\d+:)/i, '') || undefined;
     this.envBotChatId = options.botChatId?.trim() || undefined;
@@ -1019,6 +1022,14 @@ export class ZaloService {
     envKey: string,
     value: string,
   ): Promise<RenderSyncResult> {
+    if (this.nodeEnv !== 'production') {
+      return {
+        synced: false,
+        message:
+          'Đang chạy chế độ Local (development): chỉ lưu cục bộ, không đồng bộ lên Render Production.',
+      };
+    }
+
     if (!this.renderApiKey || !this.renderServiceId) {
       return {
         synced: false,

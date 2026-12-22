@@ -5,6 +5,7 @@ export type StorageMode = 'upstash' | 'memory';
 export interface StorageServiceOptions {
   upstashUrl?: string;
   upstashToken?: string;
+  keyPrefix?: string;
   cleanupIntervalMs?: number;
 }
 
@@ -21,6 +22,7 @@ function cloneValue<T>(value: T): T {
 
 export class StorageService {
   public readonly mode: StorageMode;
+  public readonly keyPrefix: string;
 
   private readonly redis: Redis | null;
   private readonly memoryStore = new Map<string, MemoryEntry>();
@@ -30,8 +32,10 @@ export class StorageService {
     const {
       upstashUrl,
       upstashToken,
+      keyPrefix = '',
       cleanupIntervalMs = DEFAULT_CLEANUP_INTERVAL_MS,
     } = options;
+    this.keyPrefix = keyPrefix;
 
     if (upstashUrl && upstashToken) {
       this.redis = new Redis({
@@ -50,19 +54,24 @@ export class StorageService {
     }
   }
 
+  private prefixKey(key: string): string {
+    return this.keyPrefix ? `${this.keyPrefix}${key}` : key;
+  }
+
   public async get<T>(key: string): Promise<T | null> {
+    const namespacedKey = this.prefixKey(key);
     if (this.redis) {
-      const value = await this.redis.get<T>(key);
+      const value = await this.redis.get<T>(namespacedKey);
       return value ?? null;
     }
 
-    const entry = this.memoryStore.get(key);
+    const entry = this.memoryStore.get(namespacedKey);
     if (!entry) {
       return null;
     }
 
     if (this.isExpired(entry)) {
-      this.memoryStore.delete(key);
+      this.memoryStore.delete(namespacedKey);
       return null;
     }
 
@@ -74,6 +83,7 @@ export class StorageService {
     value: T,
     ttlSeconds?: number,
   ): Promise<void> {
+    const namespacedKey = this.prefixKey(key);
     if (ttlSeconds !== undefined) {
       if (!Number.isFinite(ttlSeconds)) {
         throw new RangeError('ttlSeconds must be a finite number');
@@ -86,9 +96,9 @@ export class StorageService {
 
     if (this.redis) {
       if (ttlSeconds !== undefined) {
-        await this.redis.set(key, value, { ex: Math.ceil(ttlSeconds) });
+        await this.redis.set(namespacedKey, value, { ex: Math.ceil(ttlSeconds) });
       } else {
-        await this.redis.set(key, value);
+        await this.redis.set(namespacedKey, value);
       }
       return;
     }
@@ -96,7 +106,7 @@ export class StorageService {
     const expiresAt =
       ttlSeconds !== undefined ? Date.now() + ttlSeconds * 1000 : null;
 
-    this.memoryStore.set(key, {
+    this.memoryStore.set(namespacedKey, {
       value: cloneValue(value),
       expiresAt,
     });
@@ -111,24 +121,26 @@ export class StorageService {
       throw new RangeError('ttlSeconds must be a positive finite number');
     }
 
+    const namespacedKey = this.prefixKey(key);
+
     if (this.redis) {
-      const result = await this.redis.set(key, value, {
+      const result = await this.redis.set(namespacedKey, value, {
         nx: true,
         ex: Math.ceil(ttlSeconds),
       });
       return result === 'OK';
     }
 
-    const existing = this.memoryStore.get(key);
+    const existing = this.memoryStore.get(namespacedKey);
     if (existing) {
       if (this.isExpired(existing)) {
-        this.memoryStore.delete(key);
+        this.memoryStore.delete(namespacedKey);
       } else {
         return false;
       }
     }
 
-    this.memoryStore.set(key, {
+    this.memoryStore.set(namespacedKey, {
       value: cloneValue(value),
       expiresAt: Date.now() + ttlSeconds * 1000,
     });
@@ -136,12 +148,13 @@ export class StorageService {
   }
 
   public async del(key: string): Promise<void> {
+    const namespacedKey = this.prefixKey(key);
     if (this.redis) {
-      await this.redis.del(key);
+      await this.redis.del(namespacedKey);
       return;
     }
 
-    this.memoryStore.delete(key);
+    this.memoryStore.delete(namespacedKey);
   }
 
   public close(): void {

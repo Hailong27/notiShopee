@@ -1,7 +1,18 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 
-loadDotenv({ quiet: true });
+const isProdRuntime = process.env.NODE_ENV === 'production';
+const localEnvPath = resolve(process.cwd(), '.env.local');
+const defaultEnvPath = resolve(process.cwd(), '.env');
+
+if (!isProdRuntime && existsSync(localEnvPath)) {
+  // Local dev isolation: when .env.local exists, load ONLY .env.local so production .env values never leak into local
+  loadDotenv({ path: localEnvPath, quiet: true });
+} else if (existsSync(defaultEnvPath)) {
+  loadDotenv({ path: defaultEnvPath, quiet: true });
+}
 
 const emptyToUndefined = (value: unknown): unknown => {
   if (typeof value === 'string' && value.trim() === '') {
@@ -99,6 +110,7 @@ const envSchema = z
     // Upstash Redis (falls back to in-memory storage when omitted)
     UPSTASH_REDIS_REST_URL: optionalUrl(),
     UPSTASH_REDIS_REST_TOKEN: optionalString(),
+    STORAGE_KEY_PREFIX: optionalString(),
 
     // Shopee Open Platform v2 (Phase 3)
     SHOPEE_PARTNER_ID: optionalString(),

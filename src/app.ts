@@ -125,11 +125,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     trustProxy: true,
   });
 
+  const storageKeyPrefix =
+    env.STORAGE_KEY_PREFIX ?? (env.NODE_ENV === 'production' ? '' : 'dev:');
+
   const storage =
     options.storage ??
     new StorageService({
       upstashUrl: env.UPSTASH_REDIS_REST_URL,
       upstashToken: env.UPSTASH_REDIS_REST_TOKEN,
+      keyPrefix: storageKeyPrefix,
     });
 
   const zalo =
@@ -137,6 +141,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new ZaloService({
       storage,
       logger: app.log.child({ module: 'zalo' }),
+      nodeEnv: env.NODE_ENV,
       botToken: env.ZALO_BOT_TOKEN,
       botChatId: env.ZALO_BOT_CHAT_ID,
       botApiBaseUrl: env.ZALO_BOT_API_BASE_URL,

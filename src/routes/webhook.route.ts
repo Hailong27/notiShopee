@@ -9,6 +9,7 @@ import type { ShopeeService } from '../services/shopee.service.js';
 import type { StorageService } from '../services/storage.service.js';
 import { isTransientZaloError } from '../services/zalo.service.js';
 import {
+  formatCancelledOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
 } from '../utils/format-order.js';
@@ -76,9 +77,10 @@ export const webhookRoute: FastifyPluginAsync<WebhookRouteOptions> = async (
     skipSignatureVerify,
   } = options;
 
-  const allowedStatuses = new Set(
-    notifyStatuses.map((status) => status.trim().toUpperCase()),
-  );
+  const allowedStatuses = new Set([
+    ...notifyStatuses.map((status) => status.trim().toUpperCase()),
+    'CANCELLED',
+  ]);
 
   // Scoped strictly to this encapsulated webhook plugin so rawBody matches exact bytes sent by Shopee
   app.addContentTypeParser(
@@ -300,6 +302,12 @@ export const webhookRoute: FastifyPluginAsync<WebhookRouteOptions> = async (
           }
 
           const orderDetail = await shopee.getOrderDetail(orderSn, { useMock });
+
+          if (orderStatus === 'CANCELLED') {
+            return formatCancelledOrderMessage(orderDetail, orderLinkTemplate, {
+              cancelTimeMs: eventTimeMs,
+            });
+          }
 
           // Stage 2 (PROCESSED): Track in 24h stuck watchlist + attach official Shopee Air Waybill PDF
           if (orderStatus === 'PROCESSED') {

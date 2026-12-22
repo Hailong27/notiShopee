@@ -241,4 +241,83 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
       await app.close();
     }
   });
+
+  it('immediately notifies Zalo when a Shopee order is cancelled via Pancake POS and deduplicates repeats', async () => {
+    const storage = new StorageService();
+    const sent: string[] = [];
+
+    const mockZalo = {
+      isConnected: () => true,
+      sendGroupMessage: async (msg: string) => {
+        sent.push(msg);
+        return { message: { msgId: sent.length }, attachment: [] };
+      },
+      close: () => {},
+    } as unknown as ZaloService;
+
+    const queue = new QueueService({
+      zaloService: mockZalo,
+      logger: silentLogger,
+      minDelayMs: 10,
+      maxDelayMs: 20,
+    });
+
+    const app = buildApp({
+      storage,
+      zalo: mockZalo,
+      queue,
+      pancakeWebhookSecret: '',
+      notifyStatuses: ['READY_TO_SHIP', 'PROCESSED'],
+      enableScheduler: false,
+      logger: false,
+    });
+
+    try {
+      const cancelPayload = {
+        id: '261222CANCEL01',
+        status: 6,
+        status_name: 'Đã hủy',
+        marketplace_id: '-3',
+        order_sources_name: 'Shopee',
+        partner: { partner_name: 'SPX Express' },
+        total_price: 326000,
+        note: 'Khách yêu cầu hủy',
+        items: [
+          {
+            quantity: 1,
+            variation_info: {
+              name: 'Mật ong lên men nghệ',
+              fields: [{ value: '500ml' }],
+            },
+          },
+        ],
+      };
+
+      const res1 = await app.inject({
+        method: 'POST',
+        url: '/webhooks/pancake',
+        payload: cancelPayload,
+      });
+      assert.equal(res1.statusCode, 200);
+      assert.equal(res1.json().status, 'accepted');
+      assert.equal(res1.json().orderStatus, 'CANCELLED');
+
+      await waitForQueueIdle(queue);
+      assert.equal(sent.length, 1);
+      assert.ok(sent[0]?.includes('❌ ĐƠN HÀNG SHOPEE ĐÃ BỊ HỦY'));
+      assert.ok(sent[0]?.includes('📦 Mã đơn: 261222CANCEL01'));
+      assert.ok(sent[0]?.includes('💰 Giá trị đơn: 326.000đ'));
+
+      // Duplicate cancel webhook must be ignored
+      const res2 = await app.inject({
+        method: 'POST',
+        url: '/webhooks/pancake',
+        payload: cancelPayload,
+      });
+      assert.equal(res2.statusCode, 200);
+      assert.equal(res2.json().status, 'duplicate');
+    } finally {
+      await app.close();
+    }
+  });
 });

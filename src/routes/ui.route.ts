@@ -339,6 +339,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const [tableScrollY, setTableScrollY] = useState(360);
 
         const [user, setUser] = useState(null);
+        const [envMode, setEnvMode] = useState('production');
         const [authChecked, setAuthChecked] = useState(false);
         const [loginLoading, setLoginLoading] = useState(false);
         const [loginError, setLoginError] = useState('');
@@ -375,6 +376,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         const [shopeeOrders, setShopeeOrders] = useState([]);
         const [shopeeLoaded, setShopeeLoaded] = useState(false);
         const [shopeeLoading, setShopeeLoading] = useState(false);
+        const [shopeeNotifyingSn, setShopeeNotifyingSn] = useState(null);
         const [shopeeBanner, setShopeeBanner] = useState({
           type: 'info',
           text: 'Chọn khoảng thời gian và trạng thái rồi bấm "Lọc đơn Shopee" để tải danh sách đơn hàng.',
@@ -506,6 +508,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             .then((res) => {
               if (res.user) {
                 setUser(res.user);
+                if (res.nodeEnv) setEnvMode(res.nodeEnv);
                 setActiveTab('shopee');
                 if (res.user.role === 'admin') void loadAdminStatus();
               }
@@ -552,6 +555,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
               localStorage.removeItem(SAVED_USER_KEY);
             }
             setUser(res.user);
+            if (res.nodeEnv) setEnvMode(res.nodeEnv);
             setActiveTab('shopee');
             message.success('Đăng nhập thành công');
             if (res.user.role === 'admin') {
@@ -707,6 +711,32 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           }
         };
 
+        const handleNotifyShopeeOrder = async (order) => {
+          setShopeeNotifyingSn(order.orderSn);
+          try {
+            const res = await apiFetch('/admin/shopee/orders/' + encodeURIComponent(order.orderSn) + '/notify', {
+              method: 'POST',
+              body: JSON.stringify({
+                status: order.status,
+                createdAtMs: order.createdAtMs,
+                eventTimeMs: order.eventTimeMs,
+                buyerUsername: order.buyerUsername,
+                totalAmount: order.totalAmount,
+                carrier: order.carrier,
+                trackingNumber: order.trackingNumber,
+                shippingLabelUrl: order.shippingLabelUrl,
+                note: order.note,
+                items: order.items,
+              }),
+            });
+            message.success(res.message || ('Đã gửi thông báo đơn #' + order.orderSn + ' vào nhóm Zalo!'));
+          } catch (err) {
+            message.error('Gửi thông báo đơn #' + order.orderSn + ' thất bại: ' + err.message);
+          } finally {
+            setShopeeNotifyingSn(null);
+          }
+        };
+
         const handleLoadWoo = async (keepBanner = false) => {
           setWooLoading(true);
           if (!keepBanner) setWooBanner({ type: 'info', text: 'Đang tải danh sách đơn hàng từ WordPress...' });
@@ -832,16 +862,24 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           {
             title: 'Thao tác',
             key: 'action',
-            width: 120,
+            width: 230,
             fixed: isDesktop ? 'right' : undefined,
-            render: (_, rec) => rec.orderUrl
-              ? h(Button, {
-                  size: 'small',
-                  href: rec.orderUrl,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                }, 'Mở Shopee')
-              : '—',
+            render: (_, rec) => h(Space, { size: 6 },
+              h(Button, {
+                size: 'small',
+                type: 'primary',
+                loading: shopeeNotifyingSn === rec.orderSn,
+                onClick: () => void handleNotifyShopeeOrder(rec),
+              }, 'Thông báo đơn'),
+              rec.orderUrl
+                ? h(Button, {
+                    size: 'small',
+                    href: rec.orderUrl,
+                    target: '_blank',
+                    rel: 'noopener noreferrer',
+                  }, 'Mở Shopee')
+                : null
+            ),
           },
         ];
 
@@ -1127,7 +1165,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
                   !isDesktop
                     ? h(Button, { size: 'middle', onClick: () => setDrawerOpen(true) }, 'Menu')
                     : null,
-                  h('span', { className: 'text-xs font-extrabold tracking-widest text-mocan-goldDark truncate' }, sectionTitleMap[activeTab] || 'MỘC AN')
+                  h('span', { className: 'text-xs font-extrabold tracking-widest text-mocan-goldDark truncate' }, sectionTitleMap[activeTab] || 'MỘC AN'),
+                  envMode !== 'production'
+                    ? h(Tag, { color: 'blue', style: { margin: 0, fontWeight: 700 } }, 'LOCAL DEV')
+                    : null
                 ),
                 h('div', { className: 'flex items-center gap-2 shrink-0' },
                   h('span', { className: 'hidden sm:inline text-xs font-semibold text-gray-500 tabular-nums' }, clockText),

@@ -7,6 +7,7 @@ import type {
 } from '../services/queue.service.js';
 import type { StorageService } from '../services/storage.service.js';
 import {
+  formatCancelledOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
 } from '../utils/format-order.js';
@@ -106,9 +107,10 @@ export const pancakeRoute: FastifyPluginAsync<PancakeRouteOptions> = async (
     orderLinkTemplate,
   } = options;
 
-  const allowedStatuses = new Set(
-    notifyStatuses.map((status) => status.trim().toUpperCase()),
-  );
+  const allowedStatuses = new Set([
+    ...notifyStatuses.map((status) => status.trim().toUpperCase()),
+    'CANCELLED',
+  ]);
 
   app.post('/webhooks/pancake', async (request, reply) => {
     if (webhookSecret) {
@@ -276,6 +278,12 @@ export const pancakeRoute: FastifyPluginAsync<PancakeRouteOptions> = async (
           const notifiedNow = await storage.get<unknown>(notifiedKey);
           if (notifiedNow !== null) {
             return null;
+          }
+
+          if (orderStatus === 'CANCELLED') {
+            return formatCancelledOrderMessage(orderDetail, orderLinkTemplate, {
+              cancelTimeMs: eventTimeMs,
+            });
           }
 
           if (orderStatus === 'PROCESSED') {

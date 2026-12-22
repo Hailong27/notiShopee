@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import type { ShopeeOrderDetail } from '../src/services/shopee.service.js';
 import {
   buildOrderLink,
+  formatCancelledOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
   formatVietnamTime,
@@ -137,5 +138,35 @@ describe('Order formatting utilities', () => {
     const pdfBuf = buildMockWaybillPdf(order, 'SPXVN01564628722B');
     assert.equal(pdfBuf.subarray(0, 5).toString('ascii'), '%PDF-');
     assert.ok(pdfBuf.toString('ascii').trimEnd().endsWith('%%EOF'));
+  });
+
+  it('formats a cancelled Shopee order alert cleanly', () => {
+    const order: ShopeeOrderDetail = {
+      order_sn: '26120792XW2APQ',
+      create_time: 1797500000,
+      total_amount: 326000,
+      shipping_carrier: 'SPX Express',
+      message_to_seller: 'Khách đổi ý đặt lại đơn khác',
+      item_list: [
+        {
+          item_name: 'Mật ong lên men nghệ',
+          model_name: '500ml',
+          model_quantity_purchased: 1,
+        },
+      ],
+    };
+
+    const msg = formatCancelledOrderMessage(order, DEFAULT_LINK_TEMPLATE, {
+      cancelTimeMs: Date.UTC(2026, 11, 22, 15, 30, 0),
+    });
+
+    assert.ok(msg.includes('❌ ĐƠN HÀNG SHOPEE ĐÃ BỊ HỦY'));
+    assert.ok(msg.includes('📦 Mã đơn: 26120792XW2APQ'));
+    assert.ok(msg.includes('🕐 Thời gian hủy: 22:30 22/12/2026'));
+    assert.ok(msg.includes('• Mật ong lên men nghệ | 500ml | x1'));
+    assert.ok(msg.includes('💰 Giá trị đơn: 326.000đ'));
+    assert.ok(msg.includes('🚚 Vận chuyển: SPX Express'));
+    assert.ok(msg.includes('📝 Lý do / Ghi chú: Khách đổi ý đặt lại đơn khác'));
+    assert.ok(msg.includes('keyword=26120792XW2APQ'));
   });
 });

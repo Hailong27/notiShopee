@@ -293,4 +293,88 @@ describe('Admin API security & operational endpoints', () => {
       await app.close();
     }
   });
+
+  it('sends Shopee order notification via POST /admin/shopee/orders/:orderSn/notify for new, cancelled, and processed orders (manager allowed)', async () => {
+    const sentMessages: string[] = [];
+    const mockZalo = {
+      isConnected: () => true,
+      getMode: () => 'bot',
+      sendGroupMessage: async (message: string) => {
+        sentMessages.push(message);
+        return { message: { msgId: `bot-${sentMessages.length}` }, attachment: [] };
+      },
+      sendGroupMessageWithAttachment: async (message: string) => {
+        sentMessages.push(message);
+        return { message: { msgId: `att-${sentMessages.length}` }, attachment: [] };
+      },
+    } as unknown as ZaloService;
+
+    const app = buildApp({
+      zalo: mockZalo,
+      adminSecret: 'root-admin-secret',
+      managerUsername: 'manager',
+      managerSecret: 'manager-pass-123',
+      logger: false,
+    });
+
+    try {
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { username: 'manager', password: 'manager-pass-123' },
+      });
+      assert.equal(loginRes.statusCode, 200);
+      const managerToken = loginRes.json().token as string;
+
+      const baseOrder = {
+        totalAmount: 326000,
+        carrier: 'SPX Express',
+        buyerUsername: 'nguyenvana',
+        createdAtMs: Date.now(),
+        items: [{ name: 'Mật ong lên men nghệ', modelName: '500ml', quantity: 1 }],
+      };
+
+      // 1. READY_TO_SHIP -> new_order
+      const resNew = await app.inject({
+        method: 'POST',
+        url: '/admin/shopee/orders/261207NEW001/notify',
+        headers: { authorization: `Bearer ${managerToken}` },
+        payload: { ...baseOrder, status: 'READY_TO_SHIP' },
+      });
+      assert.equal(resNew.statusCode, 200);
+      assert.equal(resNew.json().notifyType, 'new_order');
+      assert.ok(sentMessages[0]?.includes('ĐƠN HÀNG SHOPEE MỚI'));
+      assert.ok(sentMessages[0]?.includes('261207NEW001'));
+
+      // 2. CANCELLED -> cancelled
+      const resCancel = await app.inject({
+        method: 'POST',
+        url: '/admin/shopee/orders/261207CAN002/notify',
+        headers: { authorization: `Bearer ${managerToken}` },
+        payload: { ...baseOrder, status: 'CANCELLED', cancelReason: 'Khách đổi ý' },
+      });
+      assert.equal(resCancel.statusCode, 200);
+      assert.equal(resCancel.json().notifyType, 'cancelled');
+      assert.ok(sentMessages[1]?.includes('ĐƠN HÀNG SHOPEE ĐÃ BỊ HỦY'));
+      assert.ok(sentMessages[1]?.includes('261207CAN002'));
+
+      // 3. PROCESSED -> waybill (Bot mode includes shipping label link in text)
+      const resProcessed = await app.inject({
+        method: 'POST',
+        url: '/admin/shopee/orders/261207PRO003/notify',
+        headers: { authorization: `Bearer ${managerToken}` },
+        payload: {
+          ...baseOrder,
+          status: 'PROCESSED',
+          shippingLabelUrl: 'https://example.com/waybill/261207PRO003.pdf',
+        },
+      });
+      assert.equal(resProcessed.statusCode, 200);
+      assert.equal(resProcessed.json().notifyType, 'waybill');
+      assert.ok(sentMessages[2]?.includes('PHIẾU GIAO HÀNG SHOPEE'));
+      assert.ok(sentMessages[2]?.includes('https://example.com/waybill/261207PRO003.pdf'));
+    } finally {
+      await app.close();
+    }
+  });
 });

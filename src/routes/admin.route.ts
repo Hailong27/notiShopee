@@ -4,7 +4,10 @@ import { z } from 'zod';
 import type { OrderMonitorService } from '../services/order-monitor.service.js';
 import type { PancakeService } from '../services/pancake.service.js';
 import type { QueueService } from '../services/queue.service.js';
-import type { ShopeeService } from '../services/shopee.service.js';
+import type {
+  ShopeeOrderDetail,
+  ShopeeService,
+} from '../services/shopee.service.js';
 import type { StorageService } from '../services/storage.service.js';
 import {
   WooCommerceApiError,
@@ -14,9 +17,15 @@ import {
   decodeZaloCredentials,
   ZaloPermanentError,
   ZaloSessionError,
+  type ZaloAttachmentFile,
   type ZaloService,
 } from '../services/zalo.service.js';
-import { formatVietnamTime } from '../utils/format-order.js';
+import {
+  formatCancelledOrderMessage,
+  formatOrderMessage,
+  formatProcessedWaybillMessage,
+  formatVietnamTime,
+} from '../utils/format-order.js';
 
 export type DashboardRole = 'admin' | 'manager';
 
@@ -167,6 +176,9 @@ function isManagerAllowedRoute(method: string, url: string): boolean {
   const path = url.split('?')[0] ?? '';
   if (method === 'GET' && path === '/auth/me') return true;
   if (method === 'GET' && path === '/admin/shopee/orders') return true;
+  if (method === 'POST' && /^\/admin\/shopee\/orders\/[^/]+\/notify$/.test(path)) {
+    return true;
+  }
   if (method === 'GET' && path === '/admin/woo/orders') return true;
   if (method === 'POST' && /^\/admin\/woo\/orders\/[^/]+\/status$/.test(path)) {
     return true;
@@ -256,6 +268,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
       status: 'ok',
       token,
       user: matchedUser,
+      nodeEnv,
     });
   });
 
@@ -330,6 +343,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
     return reply.code(200).send({
       status: 'ok',
       user: authUser ?? null,
+      nodeEnv,
     });
   });
 
@@ -398,6 +412,7 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
             order.orderDetail.package_list?.[0]?.shipping_carrier ||
             'Chưa cập nhật',
           trackingNumber: order.trackingNumber ?? null,
+          shippingLabelUrl: order.shippingLabelUrl ?? null,
           note:
             order.orderDetail.message_to_seller ||
             order.orderDetail.note ||
@@ -427,6 +442,222 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
           err instanceof Error
             ? err.message
             : 'Không lấy được danh sách đơn Shopee từ Pancake POS.',
+      });
+    }
+  });
+
+  app.post('/admin/shopee/orders/:orderSn/notify', async (request, reply) => {
+    const rawSn = (request.params as { orderSn?: string }).orderSn ?? '';
+    const orderSn = decodeURIComponent(rawSn).trim();
+    if (!orderSn) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Thiếu mã đơn hàng Shopee.',
+      });
+    }
+
+    const body = (request.body ?? {}) as {
+      status?: string;
+      createdAtMs?: number;
+      eventTimeMs?: number;
+      buyerUsername?: string;
+      totalAmount?: number;
+      carrier?: string;
+      trackingNumber?: string | null;
+      shippingLabelUrl?: string | null;
+      note?: string | null;
+      items?: Array<{
+        name?: string;
+        modelName?: string | null;
+        quantity?: number;
+      }>;
+    };
+
+    let orderStatus = (body.status ?? '').trim().toUpperCase();
+    let eventTimeMs =
+      typeof body.eventTimeMs === 'number' && body.eventTimeMs > 0
+        ? body.eventTimeMs
+        : typeof body.createdAtMs === 'number' && body.createdAtMs > 0
+          ? body.createdAtMs
+          : Date.now();
+    let trackingNumber = body.trackingNumber?.trim() || undefined;
+    let shippingLabelUrl = body.shippingLabelUrl?.trim() || undefined;
+    let orderDetail: ShopeeOrderDetail = {
+      order_sn: orderSn,
+      order_status: orderStatus || undefined,
+      buyer_username: body.buyerUsername?.trim() || undefined,
+      create_time:
+        typeof body.createdAtMs === 'number' && body.createdAtMs > 0
+          ? Math.floor(body.createdAtMs / 1000)
+          : undefined,
+      total_amount:
+        typeof body.totalAmount === 'number' ? body.totalAmount : 0,
+      shipping_carrier: body.carrier?.trim() || undefined,
+      message_to_seller: body.note?.trim() || undefined,
+      item_list: Array.isArray(body.items)
+        ? body.items.map((i, idx) => ({
+            item_id: idx + 1,
+            item_name: i.name?.trim() || 'Sản phẩm',
+            model_name: i.modelName?.trim() || undefined,
+            model_quantity_purchased: Math.max(
+              1,
+              Math.round(Number(i.quantity ?? 1) || 1),
+            ),
+          }))
+        : [],
+    };
+
+    // Fallback: if caller didn't send order body, try fetching from Pancake Open API
+    if (!orderStatus && pancake.isConfigured()) {
+      try {
+        const recent = await pancake.fetchRecentOrders({ lookbackDays: 30 });
+        const found = recent.find((o) => o.orderSn === orderSn);
+        if (found) {
+          orderStatus = found.orderStatus;
+          eventTimeMs = found.eventTimeMs;
+          trackingNumber = found.trackingNumber;
+          shippingLabelUrl = found.shippingLabelUrl;
+          orderDetail = found.orderDetail;
+        }
+      } catch (err) {
+        request.log.warn(
+          { err, orderSn },
+          'Could not look up Shopee order from Pancake API during manual notify',
+        );
+      }
+    }
+
+    const isCancelled =
+      orderStatus === 'CANCELLED' || orderStatus === 'IN_CANCEL';
+    const isConfirmedWaybill =
+      orderStatus === 'PROCESSED' ||
+      orderStatus === 'SHIPPED' ||
+      orderStatus === 'IN_TRANSIT' ||
+      orderStatus === 'TO_CONFIRM_RECEIVE' ||
+      orderStatus === 'COMPLETED';
+
+    let messageText: string;
+    let attachments: ZaloAttachmentFile[] | undefined;
+    let hasPdfAttachment = false;
+    let notifyType: 'cancelled' | 'waybill' | 'new_order' = 'new_order';
+
+    if (isCancelled) {
+      notifyType = 'cancelled';
+      messageText = formatCancelledOrderMessage(orderDetail, orderLinkTemplate, {
+        cancelTimeMs: eventTimeMs,
+      });
+    } else if (isConfirmedWaybill) {
+      notifyType = 'waybill';
+      let pdfBuffer: Buffer | null = null;
+      let resolvedTracking = trackingNumber;
+      let pdfErrorReason: string | undefined;
+
+      if (shippingLabelUrl) {
+        try {
+          const res = await fetch(shippingLabelUrl, {
+            method: 'GET',
+            headers: { accept: 'application/pdf' },
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (
+              buf.byteLength >= 5 &&
+              buf.subarray(0, 5).toString('ascii') === '%PDF-'
+            ) {
+              pdfBuffer = buf;
+            }
+          }
+        } catch {
+          // Ignore PDF fetch timeout; fall back to link
+        }
+      }
+
+      if (!pdfBuffer) {
+        try {
+          const waybill = await shopee.downloadWaybillPdf(orderSn, {
+            orderDetail,
+          });
+          pdfBuffer = waybill.pdfBuffer;
+          resolvedTracking = waybill.trackingNumber || resolvedTracking;
+        } catch (err) {
+          pdfErrorReason =
+            shippingLabelUrl
+              ? `Tải PDF trực tiếp: ${shippingLabelUrl}`
+              : err instanceof Error
+                ? 'Chưa kết nối Shopee Open API để tải PDF tự động'
+                : 'Chưa có file PDF';
+        }
+      }
+
+      const isBotMode =
+        typeof zalo.getMode === 'function' && zalo.getMode() === 'bot';
+
+      if (pdfBuffer && !isBotMode) {
+        const safeSn = orderSn.replace(/[^a-zA-Z0-9_-]/g, '') || 'order';
+        attachments = [
+          {
+            data: pdfBuffer,
+            filename: `Phieu_Giao_Hang_${safeSn}.pdf`,
+          },
+        ];
+        hasPdfAttachment = true;
+      } else if (pdfBuffer && isBotMode) {
+        pdfErrorReason = shippingLabelUrl
+          ? `Zalo Bot chỉ hỗ trợ gửi chữ — tải PDF tại: ${shippingLabelUrl}`
+          : 'Zalo Bot chưa hỗ trợ đính kèm file PDF trực tiếp';
+      }
+
+      messageText = formatProcessedWaybillMessage(orderDetail, {
+        orderLinkTemplate,
+        trackingNumber: resolvedTracking,
+        hasPdfAttachment,
+        pdfErrorReason,
+      });
+    } else {
+      notifyType = 'new_order';
+      messageText = formatOrderMessage(orderDetail, orderLinkTemplate);
+    }
+
+    try {
+      const result = await zalo.sendGroupMessage(
+        messageText,
+        undefined,
+        attachments,
+      );
+      return reply.code(200).send({
+        status: 'ok',
+        orderSn,
+        orderStatus: orderStatus || 'READY_TO_SHIP',
+        notifyType,
+        hasPdfAttachment,
+        msgId: result.message?.msgId ?? null,
+        message: `Đã gửi thông báo đơn #${orderSn} vào nhóm Zalo!`,
+      });
+    } catch (err) {
+      if (err instanceof ZaloSessionError) {
+        return reply.code(503).send({
+          statusCode: 503,
+          error: 'Service Unavailable',
+          message: err.message,
+        });
+      }
+      if (err instanceof ZaloPermanentError) {
+        return reply.code(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: err.message,
+        });
+      }
+      request.log.error({ err, orderSn }, 'Manual Shopee order notify failed');
+      return reply.code(502).send({
+        statusCode: 502,
+        error: 'Bad Gateway',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gửi thông báo đơn vào Zalo thất bại.',
       });
     }
   });
