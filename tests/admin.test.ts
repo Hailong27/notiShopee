@@ -373,6 +373,18 @@ describe('Admin API security & operational endpoints', () => {
       assert.equal(resProcessed.json().notifyType, 'waybill');
       assert.ok(sentMessages[2]?.includes('PHIẾU GIAO HÀNG SHOPEE'));
       assert.ok(sentMessages[2]?.includes('https://example.com/waybill/261207PRO003.pdf'));
+
+      // 4. TO_CONFIRM_RECEIVE -> delivered
+      const resDelivered = await app.inject({
+        method: 'POST',
+        url: '/admin/shopee/orders/261207DEL004/notify',
+        headers: { authorization: `Bearer ${managerToken}` },
+        payload: { ...baseOrder, status: 'TO_CONFIRM_RECEIVE' },
+      });
+      assert.equal(resDelivered.statusCode, 200);
+      assert.equal(resDelivered.json().notifyType, 'delivered');
+      assert.ok(sentMessages[3]?.includes('ĐƠN HÀNG SHOPEE ĐÃ GIAO TỚI KHÁCH'));
+      assert.ok(sentMessages[3]?.includes('261207DEL004'));
     } finally {
       await app.close();
     }

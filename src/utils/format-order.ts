@@ -269,6 +269,49 @@ export function formatCancelledOrderMessage(
   return lines.join('\n');
 }
 
+export interface FormatDeliveredOrderOptions {
+  deliveredTimeMs?: number;
+}
+
+export function formatDeliveredOrderMessage(
+  order: ShopeeOrderDetail,
+  orderLinkTemplate: string,
+  options?: FormatDeliveredOrderOptions,
+): string {
+  const deliveredTimeText = options?.deliveredTimeMs
+    ? getVietnamDateParts(options.deliveredTimeMs).formatted
+    : formatVietnamTime(order.create_time ?? order.pay_time);
+
+  const lines: string[] = [
+    '✅ ĐƠN HÀNG SHOPEE ĐÃ GIAO TỚI KHÁCH',
+    `📦 Mã đơn: ${order.order_sn}`,
+    `🕐 Thời gian giao: ${deliveredTimeText}`,
+  ];
+
+  appendItemLines(lines, order);
+
+  const totalAmount =
+    typeof order.total_amount === 'number' ? order.total_amount : 0;
+  lines.push(`💰 Tổng tiền: ${formatVnd(totalAmount)}`);
+
+  const carrier =
+    order.shipping_carrier?.trim() ||
+    order.package_list?.[0]?.shipping_carrier?.trim() ||
+    'Chưa cập nhật';
+  lines.push(`🚚 Vận chuyển: ${carrier}`);
+
+  const buyerNote = order.message_to_seller?.trim() || order.note?.trim();
+  if (buyerNote) {
+    lines.push(`📝 Ghi chú khách: ${buyerNote}`);
+  }
+
+  lines.push(
+    `🔗 Xem chi tiết: ${buildOrderLink(order.order_sn, orderLinkTemplate)}`,
+  );
+
+  return lines.join('\n');
+}
+
 export interface DigestOrderItem {
   name: string;
   variation?: string;

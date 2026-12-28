@@ -10,6 +10,7 @@ import type { StorageService } from '../services/storage.service.js';
 import { isTransientZaloError } from '../services/zalo.service.js';
 import {
   formatCancelledOrderMessage,
+  formatDeliveredOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
 } from '../utils/format-order.js';
@@ -80,6 +81,7 @@ export const webhookRoute: FastifyPluginAsync<WebhookRouteOptions> = async (
   const allowedStatuses = new Set([
     ...notifyStatuses.map((status) => status.trim().toUpperCase()),
     'CANCELLED',
+    'TO_CONFIRM_RECEIVE',
   ]);
 
   // Scoped strictly to this encapsulated webhook plugin so rawBody matches exact bytes sent by Shopee
@@ -306,6 +308,12 @@ export const webhookRoute: FastifyPluginAsync<WebhookRouteOptions> = async (
           if (orderStatus === 'CANCELLED') {
             return formatCancelledOrderMessage(orderDetail, orderLinkTemplate, {
               cancelTimeMs: eventTimeMs,
+            });
+          }
+
+          if (orderStatus === 'TO_CONFIRM_RECEIVE') {
+            return formatDeliveredOrderMessage(orderDetail, orderLinkTemplate, {
+              deliveredTimeMs: eventTimeMs,
             });
           }
 

@@ -196,7 +196,7 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
         0,
       );
 
-      // 4. Status 3 (Đã nhận / TO_CONFIRM_RECEIVE) -> queued for 9h/15h digest
+      // 4. Status 3 (Đã nhận / TO_CONFIRM_RECEIVE) -> immediately notifies Zalo AND records for weekly digest
       const resDelivered = await app.inject({
         method: 'POST',
         url: '/webhooks/pancake',
@@ -207,11 +207,30 @@ describe('Pancake POS Webhook integration (/webhooks/pancake)', () => {
         },
       });
       assert.equal(resDelivered.statusCode, 200);
-      assert.equal(resDelivered.json().status, 'queued_for_digest');
+      assert.equal(resDelivered.json().status, 'accepted');
+      assert.equal(resDelivered.json().orderStatus, 'TO_CONFIRM_RECEIVE');
       assert.equal(
         (await app.orderMonitor.getStatusSummary()).pendingDeliveredCount,
         1,
       );
+
+      await waitForQueueIdle(queue);
+      assert.equal(sentMessages.length, 3);
+      assert.ok(sentMessages[2]?.includes('✅ ĐƠN HÀNG SHOPEE ĐÃ GIAO TỚI KHÁCH'));
+      assert.ok(sentMessages[2]?.includes('261209MOCAN001'));
+
+      // Duplicate status 3 -> blocked
+      const resDeliveredDup = await app.inject({
+        method: 'POST',
+        url: '/webhooks/pancake',
+        headers: { 'x-api-key': 'pos-key-123' },
+        payload: {
+          event_type: 'orders',
+          data: { ...baseOrder, status: 3, status_name: 'Đã nhận' },
+        },
+      });
+      assert.equal(resDeliveredDup.statusCode, 200);
+      assert.equal(resDeliveredDup.json().status, 'duplicate');
     } finally {
       await app.close();
     }

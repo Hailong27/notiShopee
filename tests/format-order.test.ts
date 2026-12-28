@@ -4,6 +4,7 @@ import type { ShopeeOrderDetail } from '../src/services/shopee.service.js';
 import {
   buildOrderLink,
   formatCancelledOrderMessage,
+  formatDeliveredOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
   formatVietnamTime,
@@ -168,5 +169,34 @@ describe('Order formatting utilities', () => {
     assert.ok(msg.includes('🚚 Vận chuyển: SPX Express'));
     assert.ok(msg.includes('📝 Lý do / Ghi chú: Khách đổi ý đặt lại đơn khác'));
     assert.ok(msg.includes('keyword=26120792XW2APQ'));
+  });
+
+  it('formats a delivered Shopee order alert cleanly', () => {
+    const order: ShopeeOrderDetail = {
+      order_sn: '261228DELIV01',
+      create_time: 1798000000,
+      total_amount: 326000,
+      shipping_carrier: 'SPX Express',
+      item_list: [
+        {
+          item_id: 1,
+          item_name: 'Mật ong lên men nghệ',
+          model_name: '500ml',
+          model_quantity_purchased: 2,
+        },
+      ],
+    };
+
+    const msg = formatDeliveredOrderMessage(order, DEFAULT_LINK_TEMPLATE, {
+      deliveredTimeMs: Date.UTC(2026, 11, 28, 7, 15, 0), // 14:15 28/12/2026 VN
+    });
+
+    assert.ok(msg.includes('✅ ĐƠN HÀNG SHOPEE ĐÃ GIAO TỚI KHÁCH'));
+    assert.ok(msg.includes('📦 Mã đơn: 261228DELIV01'));
+    assert.ok(msg.includes('🕐 Thời gian giao: 14:15 28/12/2026'));
+    assert.ok(msg.includes('• Mật ong lên men nghệ | 500ml | x2'));
+    assert.ok(msg.includes('💰 Tổng tiền: 326.000đ'));
+    assert.ok(msg.includes('🚚 Vận chuyển: SPX Express'));
+    assert.ok(msg.includes('keyword=261228DELIV01'));
   });
 });

@@ -22,6 +22,7 @@ import {
 } from '../services/zalo.service.js';
 import {
   formatCancelledOrderMessage,
+  formatDeliveredOrderMessage,
   formatOrderMessage,
   formatProcessedWaybillMessage,
   formatVietnamTime,
@@ -530,22 +531,28 @@ export const adminRoute: FastifyPluginAsync<AdminRouteOptions> = async (
 
     const isCancelled =
       orderStatus === 'CANCELLED' || orderStatus === 'IN_CANCEL';
+    const isDelivered =
+      orderStatus === 'TO_CONFIRM_RECEIVE' || orderStatus === 'COMPLETED';
     const isConfirmedWaybill =
       orderStatus === 'PROCESSED' ||
       orderStatus === 'SHIPPED' ||
-      orderStatus === 'IN_TRANSIT' ||
-      orderStatus === 'TO_CONFIRM_RECEIVE' ||
-      orderStatus === 'COMPLETED';
+      orderStatus === 'IN_TRANSIT';
 
     let messageText: string;
     let attachments: ZaloAttachmentFile[] | undefined;
     let hasPdfAttachment = false;
-    let notifyType: 'cancelled' | 'waybill' | 'new_order' = 'new_order';
+    let notifyType: 'cancelled' | 'delivered' | 'waybill' | 'new_order' =
+      'new_order';
 
     if (isCancelled) {
       notifyType = 'cancelled';
       messageText = formatCancelledOrderMessage(orderDetail, orderLinkTemplate, {
         cancelTimeMs: eventTimeMs,
+      });
+    } else if (isDelivered) {
+      notifyType = 'delivered';
+      messageText = formatDeliveredOrderMessage(orderDetail, orderLinkTemplate, {
+        deliveredTimeMs: eventTimeMs,
       });
     } else if (isConfirmedWaybill) {
       notifyType = 'waybill';
